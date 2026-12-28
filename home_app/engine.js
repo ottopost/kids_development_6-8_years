@@ -1,0 +1,783 @@
+/* Logic Lab Home App Engine (Ages 6-8)
+ * Pure Vanilla JS, zero dependencies, 100% offline.
+ * Plain global JS (no ES modules) so both file:// and http:// work.
+ * Loads 200 mathematically verified levels from window.HOME_LEVELS.
+ * Supports square, square + 45-degree diagonal, and 60-degree triangular matchsticks.
+ */
+(function (global) {
+  "use strict";
+
+  const SHAPE_LABELS = {
+    circle: "circle",
+    triangle: "triangle",
+    square: "square",
+    star: "star",
+  };
+
+  const MODULES = [
+    { id: "matchsticks", icon: "🥢", title: "Matchsticks" },
+    { id: "symmetry", icon: "🦋", title: "Mirrors" },
+    { id: "scales", icon: "⚖️", title: "Scales" },
+    { id: "sudoku", icon: "🧩", title: "Sudoku" },
+    { id: "robot", icon: "🤖", title: "Lightbot" },
+  ];
+
+  function makeFullGridEdges(cols, rows, allowDiag) {
+    const edges = [];
+    for (let y = 0; y <= rows; y++) {
+      for (let x = 0; x < cols; x++) edges.push("h:" + x + "," + y);
+    }
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x <= cols; x++) edges.push("v:" + x + "," + y);
+    }
+    if (allowDiag) {
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          edges.push("d1:" + x + "," + y);
+          edges.push("d2:" + x + "," + y);
+        }
+      }
+    }
+    return edges.sort();
+  }
+
+  function getValidMatchEdges(level) {
+    if (level.grid_type === "tri") {
+      return (level.valid_edges || []).slice();
+    }
+    return makeFullGridEdges(level.cols, level.rows, !!level.allow_diag);
+  }
+
+  function squareEdges(x, y, size) {
+    const out = [];
+    for (let dx = 0; dx < size; dx++) {
+      out.push("h:" + (x + dx) + "," + y);
+      out.push("h:" + (x + dx) + "," + (y + size));
+    }
+    for (let dy = 0; dy < size; dy++) {
+      out.push("v:" + x + "," + (y + dy));
+      out.push("v:" + (x + size) + "," + (y + dy));
+    }
+    return out;
+  }
+
+  function triShapeEdges(kind, q, r, size) {
+    const s = size || 1;
+    const out = [];
+    if (kind === "d") {
+      for (let k = 0; k < s; k++) {
+        out.push("a:" + (q + k) + "," + r);
+        out.push("b:" + q + "," + (r + k));
+        out.push("c:" + (q + s - 1 - k) + "," + (r + k));
+      }
+    } else {
+      for (let k = 0; k < s; k++) {
+        out.push("c:" + (q - 1 - k) + "," + (r + k));
+        out.push("b:" + q + "," + (r + k));
+        out.push("a:" + (q - s + k) + "," + (r + s));
+      }
+    }
+    return out;
+  }
+
+  function triEdgeEndpoints(eid) {
+    const parts = eid.split(":");
+    const orient = parts[0];
+    const qr = parts[1].split(",").map(Number);
+    const q = qr[0];
+    const r = qr[1];
+    if (orient === "a") return [[q, r], [q + 1, r]];
+    if (orient === "b") return [[q, r], [q, r + 1]];
+    return [[q + 1, r], [q, r + 1]];
+  }
+
+  function findTriTriangles(edgeSet) {
+    let minQ = Infinity, maxQ = -Infinity, minR = Infinity, maxR = -Infinity;
+    let hasVert = false;
+    edgeSet.forEach(function (eid) {
+      const pts = triEdgeEndpoints(eid);
+      pts.forEach(function (p) {
+        hasVert = true;
+        if (p[0] < minQ) minQ = p[0];
+        if (p[0] > maxQ) maxQ = p[0];
+        if (p[1] < minR) minR = p[1];
+        if (p[1] > maxR) maxR = p[1];
+      });
+    });
+
+    const triangles = [];
+    const edgeCount = {};
+    edgeSet.forEach(function (e) { edgeCount[e] = 0; });
+    if (!hasVert) return { triangles: triangles, edgeCount: edgeCount };
+
+    const maxSize = Math.min(4, Math.max(maxQ - minQ, maxR - minR));
+    for (let size = 1; size <= maxSize; size++) {
+      for (let r = minR; r <= maxR - size; r++) {
+        for (let q = minQ; q <= maxQ; q++) {
+          const dE = triShapeEdges("d", q, r, size);
+          if (dE.every(function (e) { return edgeSet.has(e); })) {
+            triangles.push({
+              kind: "d", q: q, r: r, size: size,
+              pts: [[q, r], [q + size, r], [q, r + size]],
+            });
+            dE.forEach(function (e) { edgeCount[e] = (edgeCount[e] || 0) + 1; });
+          }
+          const uE = triShapeEdges("u", q, r, size);
+          if (uE.every(function (e) { return edgeSet.has(e); })) {
+            triangles.push({
+              kind: "u", q: q, r: r, size: size,
+              pts: [[q, r], [q - size, r + size], [q, r + size]],
+            });
+            uE.forEach(function (e) { edgeCount[e] = (edgeCount[e] || 0) + 1; });
+          }
+        }
+      }
+    }
+    return { triangles: triangles, edgeCount: edgeCount };
+  }
+
+  function findSquareDiagShapes(edgeSet, cols, rows, allowDiag) {
+    const squares = [];
+    const triangles = [];
+    const edgeCount = {};
+    edgeSet.forEach(function (e) { edgeCount[e] = 0; });
+
+    const maxSize = Math.min(cols, rows);
+    for (let size = 1; size <= maxSize; size++) {
+      for (let y = 0; y <= rows - size; y++) {
+        for (let x = 0; x <= cols - size; x++) {
+          const sqE = squareEdges(x, y, size);
+          if (sqE.every(function (se) { return edgeSet.has(se); })) {
+            squares.push({ kind: "square", x: x, y: y, size: size });
+            sqE.forEach(function (se) { edgeCount[se] = (edgeCount[se] || 0) + 1; });
+          }
+        }
+      }
+    }
+
+    if (allowDiag) {
+      // Tilted diamond squares centered at (cx, cy)
+      for (let cy = 1; cy < rows; cy++) {
+        for (let cx = 1; cx < cols; cx++) {
+          const dmE = [
+            "d2:" + (cx - 1) + "," + (cy - 1),
+            "d1:" + cx + "," + (cy - 1),
+            "d1:" + (cx - 1) + "," + cy,
+            "d2:" + cx + "," + cy,
+          ];
+          if (dmE.every(function (de) { return edgeSet.has(de); })) {
+            squares.push({
+              kind: "diamond", cx: cx, cy: cy, size: 1,
+              pts: [[cx, cy - 1], [cx + 1, cy], [cx, cy + 1], [cx - 1, cy]],
+            });
+            dmE.forEach(function (de) { edgeCount[de] = (edgeCount[de] || 0) + 1; });
+          }
+        }
+      }
+      // Right triangles inside each 1x1 cell
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const combos = [
+            { te: ["h:" + x + "," + y, "v:" + (x + 1) + "," + y, "d1:" + x + "," + y], pts: [[x, y], [x + 1, y], [x + 1, y + 1]] },
+            { te: ["v:" + x + "," + y, "h:" + x + "," + (y + 1), "d1:" + x + "," + y], pts: [[x, y], [x, y + 1], [x + 1, y + 1]] },
+            { te: ["h:" + x + "," + y, "v:" + x + "," + y, "d2:" + x + "," + y], pts: [[x, y], [x + 1, y], [x, y + 1]] },
+            { te: ["v:" + (x + 1) + "," + y, "h:" + x + "," + (y + 1), "d2:" + x + "," + y], pts: [[x + 1, y], [x + 1, y + 1], [x, y + 1]] },
+          ];
+          combos.forEach(function (item) {
+            if (item.te.every(function (e) { return edgeSet.has(e); })) {
+              triangles.push({ kind: "right", x: x, y: y, size: 1, pts: item.pts });
+              item.te.forEach(function (e) { edgeCount[e] = (edgeCount[e] || 0) + 1; });
+            }
+          });
+        }
+      }
+    }
+
+    return { squares: squares, triangles: triangles, edgeCount: edgeCount };
+  }
+
+  function clone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
+  function sortCells(cells) {
+    return cells.slice().sort(function (a, b) { return a[1] - b[1] || a[0] - b[0]; });
+  }
+
+  function uniqueCells(cells) {
+    const seen = new Set();
+    const out = [];
+    cells.forEach(function (c) {
+      const k = c[0] + "," + c[1];
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push([c[0], c[1]]);
+      }
+    });
+    return sortCells(out);
+  }
+
+  // -------------------------------------------------------------------
+  // Multi-mirror symmetry helpers: ["v"], ["h"], ["v", "h"], ["d"]
+  // -------------------------------------------------------------------
+  function isSourceCell(x, y, axes, cols, rows) {
+    const c = cols || 6;
+    const r = rows || 6;
+    const ax = axes || ["v"];
+    if (ax.length === 1 && ax[0] === "d") return y <= x;
+    const hasV = ax.indexOf("v") >= 0;
+    const hasH = ax.indexOf("h") >= 0;
+    if (hasV && hasH) return x < c / 2 && y < r / 2;
+    if (hasH) return y < r / 2;
+    return x < c / 2;
+  }
+
+  function computeMirrorTargets(sourceCells, axes, cols, rows) {
+    const c = cols || 6;
+    const r = rows || 6;
+    const ax = axes || ["v"];
+    const srcSet = new Set(sourceCells.map(function (p) { return p[0] + "," + p[1]; }));
+    const raw = [];
+
+    if (ax.length === 1 && ax[0] === "d") {
+      sourceCells.forEach(function (p) {
+        if (p[1] < p[0]) raw.push([p[1], p[0]]);
+      });
+    } else {
+      const hasV = ax.indexOf("v") >= 0;
+      const hasH = ax.indexOf("h") >= 0;
+      sourceCells.forEach(function (p) {
+        const x = p[0];
+        const y = p[1];
+        if (hasV) raw.push([c - 1 - x, y]);
+        if (hasH) raw.push([x, r - 1 - y]);
+        if (hasV && hasH) raw.push([c - 1 - x, r - 1 - y]);
+      });
+    }
+
+    return uniqueCells(raw.filter(function (p) {
+      return !srcSet.has(p[0] + "," + p[1]);
+    }));
+  }
+
+  function getDataBank() {
+    return global.HOME_LEVELS || { matchsticks: [], symmetry: [], scales: [], sudoku: [], robot: [] };
+  }
+
+  function getLevelsForModule(moduleId) {
+    return getDataBank()[moduleId] || [];
+  }
+
+  function getLevelById(id) {
+    const bank = getDataBank();
+    for (let m = 0; m < MODULES.length; m++) {
+      const list = bank[MODULES[m].id] || [];
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].id === id) return list[i];
+      }
+    }
+    const first = getLevelsForModule("matchsticks");
+    return first[0] || null;
+  }
+
+  function createInitialData(level) {
+    if (level.family === "matchsticks") return { edges: level.initial_edges.slice() };
+    if (level.family === "symmetry") return { user_cells: clone(level.initial_user_cells) };
+    if (level.family === "scales") {
+      const kind = level.kind || "locked_weigh";
+      if (kind === "order") {
+        return { order: level.shapes.map(function () { return null; }) };
+      }
+      if (kind === "broken_scale") {
+        return { picked: null, wrong_picks: [] };
+      }
+      if (kind === "transform") {
+        return { left_pan: level.left_pan.slice(), right_pan: level.right_pan.slice(), steps: 0 };
+      }
+      if (kind === "find_heavy") {
+        return {
+          heavy_index: level.default_heavy_index,
+          left_balls: [],
+          right_balls: [],
+          weighings_used: 0,
+          log: [],
+          last_tilt: null,
+          guess: null,
+          notice: "",
+        };
+      }
+      return {
+        right_pan: (level.initial_right_pan || []).slice(),
+        checked: false,
+        last_tilt: null,
+        last_note: null,
+        attempts: 0,
+        notice: "",
+      };
+    }
+    if (level.family === "sudoku") return { grid: clone(level.given) };
+    if (level.family === "robot") return { program: level.initial_program.slice() };
+    return {};
+  }
+
+  function getTransformRule(level, shape) {
+    if (!level || !level.rules || shape === "gift") return null;
+    const repl = level.rules[shape];
+    return Array.isArray(repl) ? repl.slice() : null;
+  }
+
+  function sameMultiset(a, b) {
+    const sa = (a || []).slice().sort();
+    const sb = (b || []).slice().sort();
+    if (sa.length !== sb.length) return false;
+    for (let i = 0; i < sa.length; i++) {
+      if (sa[i] !== sb[i]) return false;
+    }
+    return true;
+  }
+
+  // -------------------------------------------------------------------
+  // Deterministic analyzers
+  // -------------------------------------------------------------------
+  function analyzeMatchsticks(level, data) {
+    const edgeSet = new Set(data.edges || []);
+    const initSet = new Set(level.initial_edges || []);
+    const isTri = level.grid_type === "tri";
+
+    let squares = [];
+    let triangles = [];
+    let edgeCount = {};
+
+    if (isTri) {
+      const res = findTriTriangles(edgeSet);
+      triangles = res.triangles;
+      edgeCount = res.edgeCount;
+    } else {
+      const res = findSquareDiagShapes(edgeSet, level.cols, level.rows, !!level.allow_diag);
+      squares = res.squares;
+      triangles = res.triangles;
+      edgeCount = res.edgeCount;
+    }
+
+    const sharedEdges = Object.keys(edgeCount).filter(function (e) { return edgeCount[e] >= 2; }).sort();
+    const looseSticks = Object.keys(edgeCount).filter(function (e) { return edgeCount[e] === 0; }).sort();
+    const added = [];
+    edgeSet.forEach(function (e) { if (!initSet.has(e)) added.push(e); });
+    const removed = [];
+    initSet.forEach(function (e) { if (!edgeSet.has(e)) removed.push(e); });
+
+    const goal = level.goal;
+    const checks = [];
+    let ok = true;
+
+    if (goal.exact_stick_count !== undefined) {
+      const cOk = edgeSet.size === goal.exact_stick_count;
+      ok = ok && cOk;
+      checks.push({ label: "Sticks: " + edgeSet.size + "/" + goal.exact_stick_count, ok: cOk });
+    }
+    if (goal.exact_removed !== undefined) {
+      const rOk = removed.length === goal.exact_removed && (!goal.no_additions || added.length === 0);
+      ok = ok && rOk;
+      checks.push({ label: "Removed: " + removed.length + "/" + goal.exact_removed, ok: rOk });
+    }
+    if (goal.exact_total_squares !== undefined) {
+      const sOk = squares.length === goal.exact_total_squares;
+      ok = ok && sOk;
+      checks.push({ label: "Squares: " + squares.length + "/" + goal.exact_total_squares, ok: sOk });
+    }
+    if (goal.required_square_size !== undefined) {
+      const zOk = squares.length > 0 && squares.every(function (s) { return s.size === goal.required_square_size; });
+      ok = ok && zOk;
+      if (!zOk) checks.push({ label: "Size 1x1", ok: false });
+    }
+    if (goal.exact_total_triangles !== undefined) {
+      const tOk = triangles.length === goal.exact_total_triangles;
+      ok = ok && tOk;
+      checks.push({ label: "Triangles: " + triangles.length + "/" + goal.exact_total_triangles, ok: tOk });
+    }
+    if (goal.required_triangle_size !== undefined) {
+      const tzOk = triangles.length > 0 && triangles.every(function (t) { return t.size === goal.required_triangle_size; });
+      ok = ok && tzOk;
+      if (!tzOk) checks.push({ label: "Small triangles", ok: false });
+    }
+    if (goal.max_loose_sticks !== undefined) {
+      const lOk = looseSticks.length <= goal.max_loose_sticks;
+      ok = ok && lOk;
+      checks.push({ label: "Loose: " + looseSticks.length, ok: lOk });
+    }
+
+    return {
+      family: "matchsticks",
+      grid_type: isTri ? "tri" : "square",
+      squares: squares,
+      triangles: triangles,
+      shared_edges: sharedEdges,
+      loose_sticks: looseSticks,
+      stick_count: edgeSet.size,
+      total_squares: squares.length,
+      total_triangles: triangles.length,
+      checks: checks,
+      solved: ok,
+      reason: ok ? "Awesome! Every rule matches!" : "Keep trying — you're close!",
+    };
+  }
+
+  function analyzeSymmetry(level, data) {
+    const cols = level.cols || 6;
+    const rows = level.rows || 6;
+    const axes = level.axes || ["v"];
+    const targets = computeMirrorTargets(level.source_cells, axes, cols, rows);
+    const targetSet = new Set(targets.map(function (c) { return c[0] + "," + c[1]; }));
+    const actualSet = new Set((data.user_cells || []).map(function (c) { return c[0] + "," + c[1]; }));
+
+    let missing = 0;
+    let extra = 0;
+    targetSet.forEach(function (k) { if (!actualSet.has(k)) missing++; });
+    actualSet.forEach(function (k) { if (!targetSet.has(k)) extra++; });
+
+    const solved = missing === 0 && extra === 0;
+    let solvedMsg = "Perfect mirror!";
+    if (axes.length === 2) solvedMsg = "Magic kaleidoscope complete!";
+    else if (axes[0] === "d") solvedMsg = "Brilliant diagonal flip!";
+    else if (axes[0] === "h") solvedMsg = "Crisp water reflection!";
+
+    return {
+      family: "symmetry",
+      missing_count: missing,
+      extra_count: extra,
+      target_count: targets.length,
+      checks: [
+        { label: "Missing: " + missing, ok: missing === 0 },
+        { label: "Extra: " + extra, ok: extra === 0 },
+      ],
+      solved: solved,
+      reason: solved ? solvedMsg : "Compare your tiles with the blue template.",
+    };
+  }
+
+  function analyzeScales(level, data) {
+    const kind = level.kind || "locked_weigh";
+    const weights = level.weights || { circle: 1, triangle: 2, square: 3, star: 4 };
+
+    if (kind === "order") {
+      const order = data.order || [];
+      const shapes = level.shapes || [];
+      const filled = order.filter(function (s) { return !!s; });
+      const allPlaced = filled.length === shapes.length && new Set(filled).size === shapes.length;
+      const comps = level.comparisons || [];
+      let matched = 0;
+      const pos = {};
+      order.forEach(function (s, i) { if (s) pos[s] = i; });
+      const compStatus = comps.map(function (c) {
+        const l = c.left[0];
+        const r = c.right[0];
+        if (pos[l] === undefined || pos[r] === undefined) return null;
+        const ok = c.tilt === "left" ? pos[l] > pos[r] : pos[r] > pos[l];
+        if (ok) matched++;
+        return ok;
+      });
+      const solved = allPlaced && matched === comps.length;
+      return {
+        family: "scales",
+        kind: kind,
+        filled_count: filled.length,
+        total_shapes: shapes.length,
+        comp_status: compStatus,
+        matched: matched,
+        checks: [
+          { label: "Placed: " + filled.length + "/" + shapes.length, ok: allPlaced },
+          { label: "Scales matched: " + matched + "/" + comps.length, ok: matched === comps.length },
+        ],
+        solved: solved,
+        reason: solved ? "Perfect lineup from lightest to heaviest!" : "Match every tilted scale above.",
+      };
+    }
+
+    if (kind === "broken_scale") {
+      const picked = data.picked;
+      const cands = level.candidates || [];
+      let solved = false;
+      let trueTilt = null;
+      if (picked !== null && picked !== undefined && picked >= 0 && picked < cands.length) {
+        const c = cands[picked];
+        const lw = c.left.reduce(function (s, sh) { return s + (weights[sh] || 0); }, 0);
+        const rw = c.right.reduce(function (s, sh) { return s + (weights[sh] || 0); }, 0);
+        trueTilt = lw === rw ? "balanced" : (lw > rw ? "left" : "right");
+        solved = c.tilt !== trueTilt;
+      }
+      return {
+        family: "scales",
+        kind: kind,
+        picked: picked,
+        true_tilt: trueTilt,
+        checks: [
+          { label: solved ? "Found the liar!" : "Find 1 broken scale", ok: solved },
+        ],
+        solved: solved,
+        reason: solved ? "Sharp detective eyes! You spotted the lying scale!" : "Check each scale against the top rules.",
+      };
+    }
+
+    if (kind === "transform") {
+      const left = data.left_pan || level.left_pan || [];
+      const right = data.right_pan || level.right_pan || [];
+      const gw = level.gift_weight || 0;
+      const leftOnlyGift = left.length === 1 && left[0] === "gift";
+      const rightOnlyCircles = right.length === gw && right.every(function (s) { return s === "circle"; });
+      const solved = leftOnlyGift && rightOnlyCircles;
+      return {
+        family: "scales",
+        kind: kind,
+        tilt: "balanced",
+        left_only_gift: leftOnlyGift,
+        right_only_circles: rightOnlyCircles,
+        checks: [
+          { label: leftOnlyGift ? "Gift alone!" : "Extras on left: " + (left.length - 1), ok: leftOnlyGift },
+          { label: rightOnlyCircles ? "Only circles!" : "Swap big shapes", ok: rightOnlyCircles },
+        ],
+        solved: solved,
+        reason: solved ? "Mystery solved! Gift Box = " + gw + " circles!" : "Isolate the Gift Box with only circles on the right.",
+      };
+    }
+
+    if (kind === "find_heavy") {
+      const ballCount = level.ball_count || 3;
+      const maxW = level.max_weighings || 1;
+      const used = data.weighings_used || 0;
+      const leftW = (data.left_balls || []).reduce(function (s, idx) {
+        return s + (idx === data.heavy_index ? 2 : 1);
+      }, 0);
+      const rightW = (data.right_balls || []).reduce(function (s, idx) {
+        return s + (idx === data.heavy_index ? 2 : 1);
+      }, 0);
+      const computedTilt = leftW === rightW ? "balanced" : (leftW > rightW ? "left" : "right");
+      const tilt = data.last_tilt || "balanced";
+      const solved = data.guess !== null && data.guess !== undefined && data.guess === data.heavy_index;
+      return {
+        family: "scales",
+        kind: kind,
+        tilt: tilt,
+        computed_tilt: computedTilt,
+        weighings_used: used,
+        weighings_left: Math.max(0, maxW - used),
+        ball_count: ballCount,
+        checks: [
+          { label: "Weighings left: " + Math.max(0, maxW - used) + "/" + maxW, ok: used <= maxW },
+          { label: solved ? "Found ball #" + (data.guess + 1) + "!" : "Find the heavy ball", ok: solved },
+        ],
+        solved: solved,
+        reason: solved ? "Brilliant deduction! Ball #" + (data.guess + 1) + " is the heavy one!" : "Use your weighing log to deduce the heavy ball.",
+      };
+    }
+
+    // locked_weigh and exact_slots
+    const leftSum = (level.left_pan || []).reduce(function (s, sh) { return s + (weights[sh] || 0); }, 0);
+    const lockedSum = (level.right_locked || []).reduce(function (s, sh) { return s + (weights[sh] || 0); }, 0);
+    const rightItems = data.right_pan || [];
+    const rightAddedSum = rightItems.reduce(function (s, sh) { return s + (weights[sh] || 0); }, 0);
+    const rightSum = lockedSum + rightAddedSum;
+
+    let actualTilt = "balanced";
+    if (leftSum > rightSum) actualTilt = "left";
+    else if (rightSum > leftSum) actualTilt = "right";
+
+    const checked = !!data.checked;
+    const isExact = kind === "exact_slots";
+    const slotLimit = isExact ? level.slot_limit : null;
+    const slotOk = !isExact || rightItems.length === slotLimit;
+    const diffOk = !isExact || !level.forbid_same_as_left || !sameMultiset(rightItems, level.left_pan);
+    const nonEmptyOk = !level.goal.non_empty_right || (rightItems.length > 0 || (level.right_locked || []).length > 0);
+    const solved = checked && actualTilt === "balanced" && nonEmptyOk && slotOk && diffOk;
+
+    const visualTilt = checked ? actualTilt : (data.last_tilt || "balanced");
+    const checks = [];
+    if (isExact) {
+      checks.push({ label: "Slots: " + rightItems.length + "/" + slotLimit, ok: slotOk });
+      checks.push({ label: diffOk ? "Different mix" : "Same as left!", ok: diffOk && slotOk });
+    } else {
+      checks.push({ label: "Circles placed: " + rightItems.length, ok: solved });
+      checks.push({ label: solved ? "Balanced!" : (checked ? "Try again!" : "Locked"), ok: solved });
+    }
+
+    let reason = "Predict first, then press Weigh!";
+    if (solved) reason = isExact ? "Clever different mix — exact balance!" : "Spot-on prediction! Level balance!";
+    else if (checked && actualTilt === "left") reason = "Left was heavier — too light!";
+    else if (checked && actualTilt === "right") reason = "Right was heavier — too heavy!";
+
+    return {
+      family: "scales",
+      kind: kind,
+      left_weight: leftSum,
+      right_weight: rightSum,
+      actual_tilt: actualTilt,
+      tilt: visualTilt,
+      checked: checked,
+      right_count: rightItems.length,
+      slot_limit: slotLimit,
+      slot_ok: slotOk,
+      diff_ok: diffOk,
+      same_as_left: isExact && !diffOk,
+      checks: checks,
+      solved: solved,
+      reason: reason,
+    };
+  }
+
+  function simulateRobot(level, program) {
+    const dx = [0, 1, 0, -1];
+    const dy = [-1, 0, 1, 0];
+    const rockSet = new Set((level.rocks || []).map(function (c) { return c[0] + "," + c[1]; }));
+    const starSet = new Set((level.stars || []).map(function (c) { return c[0] + "," + c[1]; }));
+    const litSet = new Set();
+
+    let x = level.start.x;
+    let y = level.start.y;
+    let dir = level.start.dir;
+    const frames = [];
+
+    for (let i = 0; i < program.length; i++) {
+      const cmd = program[i];
+      let event = "ok";
+      if (cmd === "L") {
+        dir = (dir + 3) % 4;
+      } else if (cmd === "R") {
+        dir = (dir + 1) % 4;
+      } else if (cmd === "F") {
+        const nx = x + dx[dir];
+        const ny = y + dy[dir];
+        if (nx < 0 || nx >= level.cols || ny < 0 || ny >= level.rows || rockSet.has(nx + "," + ny)) {
+          event = "bonk";
+        } else {
+          x = nx;
+          y = ny;
+        }
+      } else if (cmd === "LIT") {
+        const key = x + "," + y;
+        if (starSet.has(key)) {
+          litSet.add(key);
+          event = "lit";
+        } else {
+          event = "miss";
+        }
+      }
+      frames.push({
+        step: i,
+        cmd: cmd,
+        x: x,
+        y: y,
+        dir: dir,
+        lit: Array.from(litSet),
+        event: event,
+      });
+    }
+
+    const solved = litSet.size === starSet.size && starSet.size > 0;
+    return {
+      frames: frames,
+      lit: Array.from(litSet),
+      total_stars: starSet.size,
+      lit_count: litSet.size,
+      solved: solved,
+    };
+  }
+
+  function analyzeRobot(level, data) {
+    const prog = data.program || [];
+    const sim = simulateRobot(level, prog);
+    return {
+      family: "robot",
+      lit_count: sim.lit_count,
+      total_stars: sim.total_stars,
+      cmd_count: prog.length,
+      max_cmds: level.max_cmds,
+      checks: [
+        { label: "Stars lit: " + sim.lit_count + "/" + sim.total_stars, ok: sim.solved },
+        { label: "Steps: " + prog.length + "/" + level.max_cmds, ok: prog.length <= level.max_cmds },
+      ],
+      solved: sim.solved,
+      reason: sim.solved ? "Every star is glowing!" : "Press Run to test your route.",
+    };
+  }
+
+  function analyzeSudoku(level, data) {
+    const size = level.size;
+    const boxR = level.box_r;
+    const boxC = level.box_c;
+    const grid = data.grid || level.given;
+    const conflictSet = new Set();
+    let filled = 0;
+
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        const val = grid[r][c];
+        if (val < 0) continue;
+        filled++;
+        for (let k = 0; k < size; k++) {
+          if (k !== c && grid[r][k] === val) {
+            conflictSet.add(r + "," + c);
+            conflictSet.add(r + "," + k);
+          }
+          if (k !== r && grid[k][c] === val) {
+            conflictSet.add(r + "," + c);
+            conflictSet.add(k + "," + c);
+          }
+        }
+        const br = Math.floor(r / boxR) * boxR;
+        const bc = Math.floor(c / boxC) * boxC;
+        for (let rr = br; rr < br + boxR; rr++) {
+          for (let cc = bc; cc < bc + boxC; cc++) {
+            if ((rr !== r || cc !== c) && grid[rr][cc] === val) {
+              conflictSet.add(r + "," + c);
+              conflictSet.add(rr + "," + cc);
+            }
+          }
+        }
+      }
+    }
+
+    const total = size * size;
+    const emptyCount = total - filled;
+    const conflicts = Array.from(conflictSet).sort();
+    const solved = emptyCount === 0 && conflicts.length === 0;
+
+    return {
+      family: "sudoku",
+      filled: filled,
+      total: total,
+      empty_count: emptyCount,
+      conflicts: conflicts,
+      checks: [
+        { label: "Filled: " + filled + "/" + total, ok: emptyCount === 0 },
+        { label: "Conflicts: " + conflicts.length, ok: conflicts.length === 0 },
+      ],
+      solved: solved,
+      reason: solved ? "Every row, column, and box is perfect!" : (conflicts.length ? "Oops, a duplicate crept in!" : "Keep filling the empty spots!"),
+    };
+  }
+
+  function analyze(level, data) {
+    if (level.family === "matchsticks") return analyzeMatchsticks(level, data);
+    if (level.family === "symmetry") return analyzeSymmetry(level, data);
+    if (level.family === "scales") return analyzeScales(level, data);
+    if (level.family === "sudoku") return analyzeSudoku(level, data);
+    if (level.family === "robot") return analyzeRobot(level, data);
+    return { solved: false, checks: [], reason: "" };
+  }
+
+  global.HomeEngine = {
+    MODULES: MODULES,
+    SHAPE_LABELS: SHAPE_LABELS,
+    isSourceCell: isSourceCell,
+    computeMirrorTargets: computeMirrorTargets,
+    getLevelsForModule: getLevelsForModule,
+    getLevelById: getLevelById,
+    createInitialData: createInitialData,
+    getTransformRule: getTransformRule,
+    sameMultiset: sameMultiset,
+    analyze: analyze,
+    simulateRobot: simulateRobot,
+    makeFullGridEdges: makeFullGridEdges,
+    getValidMatchEdges: getValidMatchEdges,
+    triEdgeEndpoints: triEdgeEndpoints,
+  };
+})(window);

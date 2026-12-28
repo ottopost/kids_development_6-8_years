@@ -1,0 +1,3338 @@
+/* Logic Lab Home App UI Controller (Pure Vanilla JS, 100% English, 100% offline) */
+(function () {
+  "use strict";
+
+  const E = window.HomeEngine;
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const STORAGE_KEY = "logic_lab_done_v3";
+
+  const TIER_NAMES = {
+    1: "Tier 1 · Warmup",
+    2: "Tier 2 · Explorer",
+    3: "Tier 3 · Thinker",
+    4: "Tier 4 · Challenger",
+    5: "Tier 5 · Master",
+  };
+
+  // -------------------------------------------------------------------
+  // Theme manager (Dark by default, instant Light/Dark toggle)
+  // -------------------------------------------------------------------
+  const THEME_KEY = "logic_lab_theme_v1";
+  function getTheme() {
+    if (document.documentElement.dataset.theme) return document.documentElement.dataset.theme;
+    try {
+      return localStorage.getItem(THEME_KEY) || "dark";
+    } catch (_) {
+      return "dark";
+    }
+  }
+  function applyTheme(theme) {
+    const next = theme === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch (_) {}
+  }
+  applyTheme(getTheme());
+
+  // -------------------------------------------------------------------
+  // Warm Montessori tactile sound synthesizer (Web Audio API, offline)
+  // -------------------------------------------------------------------
+  const SOUND_KEY = "logic_lab_sound_v1";
+  let initialSound = true;
+  try {
+    const storedSound = localStorage.getItem(SOUND_KEY);
+    if (storedSound === "0") initialSound = false;
+  } catch (_) {}
+
+  const SoundFX = {
+    enabled: initialSound,
+    ctx: null,
+    noiseBuf: null,
+    setEnabled: function (on) {
+      this.enabled = !!on;
+      try {
+        localStorage.setItem(SOUND_KEY, this.enabled ? "1" : "0");
+      } catch (_) {}
+    },
+    ensure: function () {
+      if (!this.enabled) return null;
+      try {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          this.ctx = new AC();
+        }
+        if (this.ctx.state === "suspended") {
+          this.ctx.resume().catch(function () {});
+        }
+        return this.ctx;
+      } catch (_) {
+        return null;
+      }
+    },
+    getNoiseBuffer: function (ctx) {
+      if (this.noiseBuf) return this.noiseBuf;
+      const len = Math.floor(ctx.sampleRate * 0.12);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        ch[i] = Math.random() * 2 - 1;
+      }
+      this.noiseBuf = buf;
+      return buf;
+    },
+    tone: function (freq, dur, type, vol, delay, endFreq) {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      try {
+        const now = ctx.currentTime + (delay || 0);
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type || "sine";
+        osc.frequency.setValueAtTime(Math.max(40, freq), now);
+        if (endFreq && endFreq > 0) {
+          osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + dur);
+        }
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol || 0.08), now + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur + 0.025);
+      } catch (_) {}
+    },
+    noise: function (dur, freq, vol, delay) {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      try {
+        const now = ctx.currentTime + (delay || 0);
+        const src = ctx.createBufferSource();
+        src.buffer = this.getNoiseBuffer(ctx);
+        const filter = ctx.createBiquadFilter();
+        filter.type = "bandpass";
+        filter.frequency.setValueAtTime(freq || 1200, now);
+        filter.Q.setValueAtTime(2.2, now);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol || 0.04), now + 0.006);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(now);
+        src.stop(now + dur + 0.02);
+      } catch (_) {}
+    },
+    click: function () {
+      const f = 460 + Math.random() * 40;
+      this.tone(f, 0.055, "triangle", 0.05, 0, f * 0.85);
+      this.noise(0.022, 1600, 0.022, 0);
+    },
+    select: function () {
+      this.tone(520, 0.05, "sine", 0.04, 0, 560);
+    },
+    place: function () {
+      this.tone(220, 0.08, "triangle", 0.075, 0, 170);
+      this.tone(560, 0.09, "sine", 0.06, 0.01, 610);
+    },
+    stickPlace: function () {
+      this.tone(220, 0.075, "triangle", 0.08, 0, 165);
+      this.tone(560, 0.085, "sine", 0.06, 0.008, 620);
+      this.noise(0.025, 1300, 0.028, 0);
+    },
+    remove: function () {
+      this.tone(430, 0.09, "sine", 0.055, 0, 260);
+    },
+    stickRemove: function () {
+      this.tone(430, 0.085, "triangle", 0.055, 0, 250);
+      this.noise(0.024, 950, 0.02, 0);
+    },
+    stickPick: function () {
+      this.tone(370, 0.075, "triangle", 0.055, 0, 540);
+      this.noise(0.018, 1800, 0.018, 0);
+    },
+    tileOn: function () {
+      this.tone(520, 0.095, "sine", 0.065, 0, 760);
+      this.tone(780, 0.07, "triangle", 0.025, 0.02, 920);
+    },
+    tileOff: function () {
+      this.tone(400, 0.085, "sine", 0.05, 0, 250);
+    },
+    nav: function () {
+      this.tone(440, 0.065, "triangle", 0.045, 0, 480);
+      this.tone(554, 0.085, "sine", 0.045, 0.045, 587);
+    },
+    drawer: function () {
+      this.tone(340, 0.085, "sine", 0.045, 0, 460);
+    },
+    undo: function () {
+      this.tone(520, 0.1, "sine", 0.05, 0, 350);
+    },
+    reset: function () {
+      this.tone(494, 0.07, "triangle", 0.045, 0, 440);
+      this.tone(415, 0.07, "triangle", 0.04, 0.055, 370);
+      this.tone(330, 0.095, "sine", 0.045, 0.11, 290);
+    },
+    scaleWeigh: function () {
+      this.noise(0.032, 1100, 0.035, 0);
+      this.tone(250, 0.14, "triangle", 0.065, 0.02, 340);
+      this.tone(520, 0.08, "sine", 0.035, 0.06, 560);
+    },
+    scaleBalance: function () {
+      this.noise(0.028, 1200, 0.028, 0);
+      this.tone(523.25, 0.14, "sine", 0.065, 0.02, 523.25);
+      this.tone(659.25, 0.18, "triangle", 0.06, 0.08, 659.25);
+    },
+    scaleTiltWrong: function () {
+      this.tone(330, 0.18, "triangle", 0.06, 0.18, 220);
+      this.tone(262, 0.2, "sine", 0.05, 0.29, 190);
+    },
+    scaleSwap: function () {
+      this.tone(587.33, 0.11, "sine", 0.065, 0);
+      this.tone(739.99, 0.12, "sine", 0.065, 0.055);
+      this.tone(880, 0.16, "triangle", 0.06, 0.11);
+    },
+    scaleCancel: function () {
+      this.noise(0.04, 2400, 0.038, 0);
+      this.noise(0.035, 2900, 0.03, 0.05);
+      this.tone(680, 0.11, "triangle", 0.055, 0.02, 520);
+    },
+    robotStep: function () {
+      this.tone(320, 0.075, "sine", 0.055, 0, 390);
+      this.noise(0.02, 900, 0.018, 0);
+    },
+    robotTurn: function () {
+      this.tone(460, 0.07, "triangle", 0.045, 0, 580);
+    },
+    lit: function () {
+      this.tone(659.25, 0.15, "sine", 0.075, 0);
+      this.tone(880, 0.18, "sine", 0.07, 0.055);
+      this.tone(1318.5, 0.24, "triangle", 0.055, 0.11);
+    },
+    bonk: function () {
+      this.tone(195, 0.18, "triangle", 0.085, 0, 120);
+      this.tone(140, 0.12, "sine", 0.04, 0.04, 105);
+    },
+    win: function () {
+      const notes = [523.25, 659.25, 783.99, 987.77, 1046.5];
+      notes.forEach((n, idx) => {
+        this.tone(n, 0.3, "triangle", 0.075, idx * 0.078);
+        if (idx === notes.length - 1) {
+          this.tone(n * 0.5, 0.38, "sine", 0.045, idx * 0.078);
+          this.tone(783.99, 0.34, "sine", 0.04, idx * 0.078);
+        }
+      });
+    },
+  };
+
+  function speakEn(text) {
+    if (!("speechSynthesis" in window) || !text) return;
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "en-US";
+      u.rate = 0.94;
+      window.speechSynthesis.speak(u);
+    } catch (_) {}
+  }
+
+  // -------------------------------------------------------------------
+  // App state
+  // -------------------------------------------------------------------
+  let doneSet = new Set();
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    if (Array.isArray(saved)) doneSet = new Set(saved);
+  } catch (_) {}
+
+  function saveDone() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(doneSet)));
+    } catch (_) {}
+  }
+
+  const state = {
+    moduleId: "matchsticks",
+    levelId: "m01",
+    data: null,
+    history: [],
+    parentOpen: false,
+    mapOpen: false,
+    selectedStick: null,
+    selectedCmdIdx: null,
+    selectedSudokuCell: null,
+    selectedTransform: null,
+    selectedBall: null,
+    weighTimer: null,
+    confettiTimer: null,
+    activeDrag: null,
+    anim: null,
+    replayActive: false,
+    replayTimer: null,
+    robotTimer: null,
+    robotRunning: false,
+    robotVisual: null,
+    lastSolvedLevelId: null,
+  };
+
+  function triggerAnim(type, key, extra) {
+    state.anim = { type: type, key: key !== undefined && key !== null ? String(key) : null, extra: extra || null };
+  }
+
+  function ensureFxLayer() {
+    let layer = document.getElementById("fx-layer");
+    if (!layer) {
+      layer = document.createElement("div");
+      layer.id = "fx-layer";
+      layer.className = "fx-layer";
+      layer.setAttribute("aria-hidden", "true");
+      document.body.appendChild(layer);
+    }
+    return layer;
+  }
+
+  function clearConfetti() {
+    if (state.confettiTimer) {
+      clearTimeout(state.confettiTimer);
+      state.confettiTimer = null;
+    }
+    const layer = document.getElementById("fx-layer");
+    if (layer) layer.innerHTML = "";
+  }
+
+  // -------------------------------------------------------------------
+  // Unified Pointer-Events Drag Controller (mouse + touch)
+  // -------------------------------------------------------------------
+  function ensureDragLayer() {
+    let layer = document.getElementById("drag-layer");
+    if (!layer) {
+      layer = document.createElement("div");
+      layer.id = "drag-layer";
+      layer.className = "drag-layer";
+      layer.setAttribute("aria-hidden", "true");
+      document.body.appendChild(layer);
+    }
+    return layer;
+  }
+
+  function clientToSvg(svg, clientX, clientY) {
+    const ctm = svg && svg.getScreenCTM ? svg.getScreenCTM() : null;
+    if (!ctm) return { x: 0, y: 0 };
+    const inv = ctm.inverse();
+    return {
+      x: inv.a * clientX + inv.c * clientY + inv.e,
+      y: inv.b * clientX + inv.d * clientY + inv.f,
+    };
+  }
+
+  function pointToSegDist(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len2 = dx * dx + dy * dy;
+    if (len2 < 0.0001) return Math.hypot(px - x1, py - y1);
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function hitTestRect(clientX, clientY, rect, pad) {
+    if (!rect) return false;
+    const p = pad || 0;
+    return clientX >= rect.left - p && clientX <= rect.right + p && clientY >= rect.top - p && clientY <= rect.bottom + p;
+  }
+
+  function cancelActiveDrag() {
+    if (state.activeDrag) {
+      const cleanup = state.activeDrag.cleanup;
+      state.activeDrag = null;
+      if (cleanup) cleanup(true);
+    }
+    const layer = document.getElementById("drag-layer");
+    if (layer) layer.innerHTML = "";
+    document.body.classList.remove("dragging");
+  }
+
+  function makeShapeGhost(shape, count) {
+    const n = count || 1;
+    const pill = document.createElement("div");
+    pill.className = "drag-ghost drag-ghost-pill";
+    const sSvg = el("svg", { viewBox: "0 0 " + (n * 30 + 4) + " 34", width: n * 30 + 4, height: 34 });
+    for (let i = 0; i < n; i++) {
+      drawShape(sSvg, shape, 17 + i * 30, 17, 26, false);
+    }
+    pill.appendChild(sSvg);
+    return pill;
+  }
+
+  function makeBallGhost(ballIdx) {
+    const g = document.createElement("div");
+    g.className = "drag-ghost drag-ghost-ball";
+    g.textContent = String(ballIdx + 1);
+    return g;
+  }
+
+  function makeStickGhost(lenPx, angleDeg) {
+    const w = Math.max(56, Math.round(lenPx || 78));
+    const wrap = document.createElement("div");
+    wrap.className = "drag-ghost drag-ghost-stick";
+    const svg = el("svg", { viewBox: "0 0 " + w + " 24", width: w, height: 24 });
+    el("line", { x1: 8, y1: 12, x2: w - 10, y2: 12, stroke: "#d49b57", "stroke-width": 10.5, "stroke-linecap": "round" }, svg);
+    el("line", { x1: 8, y1: 12, x2: w - 10, y2: 12, stroke: "#edd0a4", "stroke-width": 3, "stroke-linecap": "round", opacity: 0.72 }, svg);
+    el("circle", { cx: w - 10, cy: 12, r: 7.4, fill: "#e03131", stroke: "#fff", "stroke-width": 1.8 }, svg);
+    wrap.appendChild(svg);
+    wrap.dataset.angle = String(angleDeg || 0);
+    return wrap;
+  }
+
+  function attachDrag(targetEl, cfg) {
+    if (!targetEl) return;
+    targetEl.addEventListener("dragstart", function (ev) { ev.preventDefault(); });
+    targetEl.addEventListener("pointerdown", function (ev) {
+      if (cfg.disabled) return;
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      ev.preventDefault();
+      cancelActiveDrag();
+
+      const pointerId = ev.pointerId;
+      try { targetEl.setPointerCapture(pointerId); } catch (_) {}
+      const startX = ev.clientX;
+      const startY = ev.clientY;
+      let started = false;
+      let ghost = null;
+      let ghostW = 0;
+      let ghostH = 0;
+      let ghostRot = 0;
+
+      function positionGhost(x, y, rotDeg) {
+        if (!ghost) return;
+        if (rotDeg !== undefined) ghostRot = rotDeg;
+        const rx = Math.round(x - ghostW / 2);
+        const ry = Math.round(y - ghostH / 2);
+        ghost.style.transform = "translate3d(" + rx + "px," + ry + "px,0)" + (ghostRot ? " rotate(" + ghostRot.toFixed(1) + "deg)" : "");
+      }
+
+      function preventTouchScroll(tev) {
+        if (tev.cancelable) tev.preventDefault();
+      }
+
+      function detachListeners() {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("touchmove", preventTouchScroll);
+      }
+
+      function cleanup(silent) {
+        detachListeners();
+        try { targetEl.releasePointerCapture(pointerId); } catch (_) {}
+        if (ghost && ghost.parentNode) ghost.parentNode.removeChild(ghost);
+        ghost = null;
+        document.body.classList.remove("dragging");
+        if (silent && started && cfg.onCancel) cfg.onCancel();
+      }
+
+      function onMove(mev) {
+        if (mev.pointerId !== pointerId) return;
+        const dist = Math.hypot(mev.clientX - startX, mev.clientY - startY);
+        if (!started) {
+          if (dist < 5) return;
+          started = true;
+          document.body.classList.add("dragging");
+          const layer = ensureDragLayer();
+          ghost = cfg.makeGhost ? cfg.makeGhost(mev) : null;
+          if (ghost) {
+            layer.appendChild(ghost);
+            const gr = ghost.getBoundingClientRect();
+            ghostW = gr.width || 40;
+            ghostH = gr.height || 40;
+            ghostRot = parseFloat(ghost.dataset.angle || "0") || 0;
+            positionGhost(mev.clientX, mev.clientY, ghostRot);
+          }
+          if (cfg.onDragStart) cfg.onDragStart(mev, ghost);
+        }
+        if (mev.cancelable) mev.preventDefault();
+        positionGhost(mev.clientX, mev.clientY);
+        if (cfg.onDragMove) cfg.onDragMove(mev, ghost, function (rotDeg) {
+          positionGhost(mev.clientX, mev.clientY, rotDeg);
+        });
+      }
+
+      function finish(uev, cancelled) {
+        if (uev.pointerId !== pointerId) return;
+        const wasStarted = started;
+        state.activeDrag = null;
+        cleanup(false);
+        if (cancelled) {
+          if (wasStarted && cfg.onCancel) cfg.onCancel();
+          return;
+        }
+        if (!wasStarted) {
+          if (cfg.onTap) cfg.onTap(uev);
+        } else {
+          if (cfg.onDrop) cfg.onDrop(uev);
+        }
+      }
+
+      function onUp(uev) { finish(uev, false); }
+      function onCancel(cev) { finish(cev, true); }
+
+      state.activeDrag = { cleanup: cleanup };
+      window.addEventListener("touchmove", preventTouchScroll, { passive: false });
+      window.addEventListener("pointermove", onMove, { passive: false });
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
+    });
+  }
+
+  function spawnConfetti() {
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      return;
+    }
+    const layer = ensureFxLayer();
+    clearConfetti();
+    const colors = ["#4c6ef5", "#2b8a3e", "#fab005", "#e64980", "#0c8599", "#7950f2", "#fd7e14"];
+    for (let i = 0; i < 28; i++) {
+      const piece = document.createElement("span");
+      piece.className = "confetti-piece";
+      const cx = (8 + Math.random() * 84).toFixed(1) + "%";
+      const drift = (Math.random() * 140 - 70).toFixed(0) + "px";
+      const rot = (Math.random() * 720 - 360).toFixed(0) + "deg";
+      const delay = (Math.random() * 0.25).toFixed(2) + "s";
+      const dur = (1.15 + Math.random() * 0.7).toFixed(2) + "s";
+      const bg = colors[i % colors.length];
+      piece.style.setProperty("--cx", cx);
+      piece.style.setProperty("--drift", drift);
+      piece.style.setProperty("--rot", rot);
+      piece.style.setProperty("--delay", delay);
+      piece.style.setProperty("--dur", dur);
+      piece.style.setProperty("--bg", bg);
+      if (i % 3 === 0) piece.classList.add("round");
+      layer.appendChild(piece);
+    }
+    state.confettiTimer = setTimeout(function () {
+      state.confettiTimer = null;
+      const cur = document.getElementById("fx-layer");
+      if (cur) cur.innerHTML = "";
+    }, 2100);
+  }
+
+  function stopTimers() {
+    cancelActiveDrag();
+    if (state.replayTimer) {
+      clearInterval(state.replayTimer);
+      state.replayTimer = null;
+    }
+    state.replayActive = false;
+    if (state.robotTimer) {
+      clearInterval(state.robotTimer);
+      state.robotTimer = null;
+    }
+    state.robotRunning = false;
+    if (state.weighTimer) {
+      clearTimeout(state.weighTimer);
+      state.weighTimer = null;
+    }
+  }
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+  function loadLevel(levelId, closeMap) {
+    stopTimers();
+    clearConfetti();
+    const lvl = E.getLevelById(levelId);
+    if (!lvl) return;
+    state.moduleId = lvl.module;
+    state.levelId = lvl.id;
+    state.data = E.createInitialData(lvl);
+    state.history = [clone(state.data)];
+    if (closeMap) state.mapOpen = false;
+    state.selectedStick = null;
+    state.selectedCmdIdx = null;
+    state.selectedSudokuCell = null;
+    state.selectedTransform = null;
+    state.selectedBall = null;
+    state.robotVisual = null;
+    state.lastSolvedLevelId = null;
+    triggerAnim("level_enter");
+    render();
+  }
+
+  function pushHistory() {
+    const snap = clone(state.data);
+    const last = state.history[state.history.length - 1];
+    if (!last || JSON.stringify(last) !== JSON.stringify(snap)) {
+      state.history.push(snap);
+      if (state.history.length > 60) state.history.shift();
+    }
+  }
+
+  function maybeCelebrate(level, facts) {
+    if (facts.solved && state.lastSolvedLevelId !== level.id) {
+      state.lastSolvedLevelId = level.id;
+      doneSet.add(level.id);
+      saveDone();
+      SoundFX.win();
+      spawnConfetti();
+    }
+    if (!facts.solved && state.lastSolvedLevelId === level.id) {
+      state.lastSolvedLevelId = null;
+    }
+  }
+
+  function neighborLevelId(currentLevel, delta) {
+    const list = E.getLevelsForModule(currentLevel.module);
+    const idx = list.findIndex(function (l) { return l.id === currentLevel.id; });
+    if (idx < 0) return null;
+    const nextIdx = idx + delta;
+    if (nextIdx >= 0 && nextIdx < list.length) return list[nextIdx].id;
+    return null;
+  }
+
+  // -------------------------------------------------------------------
+  // SVG helpers
+  // -------------------------------------------------------------------
+  function el(tag, attrs, parent) {
+    const n = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      for (const k in attrs) n.setAttribute(k, String(attrs[k]));
+    }
+    if (parent) parent.appendChild(n);
+    return n;
+  }
+
+  function parseEdge(eid) {
+    const parts = eid.split(":");
+    const xy = parts[1].split(",").map(Number);
+    return { orient: parts[0], x: xy[0], y: xy[1] };
+  }
+
+  // -------------------------------------------------------------------
+  // Module renderers
+  // -------------------------------------------------------------------
+  function renderMatchsticks(level, data, facts, anim) {
+    const isTri = level.grid_type === "tri";
+    const allowDiag = !!level.allow_diag;
+    const edgeSet = new Set(data.edges || []);
+    const sharedSet = new Set(facts.shared_edges || []);
+    const looseSet = new Set(facts.loose_sticks || []);
+    const isMove = level.mode === "move" || level.mode === "move_or_remove";
+    const validEdges = E.getValidMatchEdges(level);
+    const initSet = new Set(level.initial_edges || []);
+
+    let coords;
+    let width;
+    let height;
+    let vertices = [];
+
+    if (isTri) {
+      const SQRT3_H = Math.sqrt(3) / 2;
+      const L = 90;
+      const rawVerts = new Map();
+      validEdges.forEach(function (eid) {
+        E.triEdgeEndpoints(eid).forEach(function (pt) {
+          rawVerts.set(pt[0] + "," + pt[1], pt);
+        });
+      });
+
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      rawVerts.forEach(function (pt) {
+        const sx = (pt[0] + 0.5 * pt[1]) * L;
+        const sy = pt[1] * L * SQRT3_H;
+        if (sx < minX) minX = sx;
+        if (sx > maxX) maxX = sx;
+        if (sy < minY) minY = sy;
+        if (sy > maxY) maxY = sy;
+      });
+      if (!isFinite(minX)) { minX = 0; maxX = L; minY = 0; maxY = L; }
+
+      const pad = 42;
+      const offX = pad - minX;
+      const offY = pad - minY;
+      width = (maxX - minX) + pad * 2;
+      height = (maxY - minY) + pad * 2;
+
+      const projTri = function (q, r) {
+        return { x: (q + 0.5 * r) * L + offX, y: r * L * SQRT3_H + offY };
+      };
+      rawVerts.forEach(function (pt) { vertices.push(projTri(pt[0], pt[1])); });
+      coords = function (eid) {
+        const eps = E.triEdgeEndpoints(eid);
+        const p1 = projTri(eps[0][0], eps[0][1]);
+        const p2 = projTri(eps[1][0], eps[1][1]);
+        return { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y };
+      };
+
+      const svg = el("svg", {
+        class: "board-svg",
+        viewBox: "0 0 " + width.toFixed(1) + " " + height.toFixed(1),
+        role: "img",
+        "aria-label": level.title,
+      });
+
+      // Soft fills for completed equilateral triangles (small green, big indigo)
+      (facts.triangles || []).forEach(function (tr) {
+        const pts = tr.pts.map(function (p) {
+          const pp = projTri(p[0], p[1]);
+          return pp.x.toFixed(1) + "," + pp.y.toFixed(1);
+        }).join(" ");
+        el("polygon", {
+          points: pts,
+          class: "shape-fill-in",
+          fill: tr.size > 1 ? "rgba(76, 110, 245, 0.11)" : "rgba(43, 138, 62, 0.14)",
+          stroke: tr.size > 1 ? "rgba(76, 110, 245, 0.38)" : "none",
+          "stroke-width": tr.size > 1 ? 2.2 : 0,
+          "pointer-events": "none",
+        }, svg);
+      });
+
+      const matchWrap = document.createElement("div");
+      matchWrap.className = "match-wrap";
+      const trashEl = document.createElement("div");
+      trashEl.className = "drag-trash-zone";
+      trashEl.textContent = "🗑️ Drop here to remove";
+      drawMatchEdgesAndVerts(svg, validEdges, data.edges || [], coords, vertices, {
+        level: level, data: data, edgeSet: edgeSet,
+        sharedSet: sharedSet, looseSet: looseSet, initSet: initSet, isMove: isMove,
+        allowDiag: false, anim: anim, trashEl: trashEl,
+      });
+      matchWrap.appendChild(svg);
+      if (level.mode === "remove" || level.mode === "move_or_remove") matchWrap.appendChild(trashEl);
+      return matchWrap;
+    }
+
+    // Square grid (with optional 45-degree diagonals!)
+    const cols = level.cols;
+    const rows = level.rows;
+    const cell = cols <= 2 ? 116 : cols === 3 ? 90 : cols === 4 ? 82 : 70;
+    const pad = 38;
+    width = cols * cell + pad * 2;
+    height = rows * cell + pad * 2;
+
+    for (let y = 0; y <= rows; y++) {
+      for (let x = 0; x <= cols; x++) {
+        vertices.push({ x: pad + x * cell, y: pad + y * cell });
+      }
+    }
+
+    coords = function (eid) {
+      const p = parseEdge(eid);
+      if (p.orient === "h") {
+        return { x1: pad + p.x * cell, y1: pad + p.y * cell, x2: pad + (p.x + 1) * cell, y2: pad + p.y * cell };
+      }
+      if (p.orient === "v") {
+        return { x1: pad + p.x * cell, y1: pad + p.y * cell, x2: pad + p.x * cell, y2: pad + (p.y + 1) * cell };
+      }
+      if (p.orient === "d1") {
+        return { x1: pad + p.x * cell, y1: pad + p.y * cell, x2: pad + (p.x + 1) * cell, y2: pad + (p.y + 1) * cell };
+      }
+      return { x1: pad + (p.x + 1) * cell, y1: pad + p.y * cell, x2: pad + p.x * cell, y2: pad + (p.y + 1) * cell };
+    };
+
+    const svg = el("svg", {
+      class: "board-svg",
+      viewBox: "0 0 " + width + " " + height,
+      role: "img",
+      "aria-label": level.title,
+    });
+
+    // Fills for completed squares & tilted diamonds
+    (facts.squares || []).forEach(function (sq) {
+      if (sq.kind === "diamond" && sq.pts) {
+        const pts = sq.pts.map(function (p) {
+          return (pad + p[0] * cell) + "," + (pad + p[1] * cell);
+        }).join(" ");
+        el("polygon", {
+          points: pts,
+          class: "shape-fill-in",
+          fill: "rgba(214, 51, 108, 0.12)",
+          stroke: "rgba(214, 51, 108, 0.4)",
+          "stroke-width": 2,
+          "pointer-events": "none",
+        }, svg);
+      } else {
+        el("rect", {
+          x: pad + sq.x * cell + 5,
+          y: pad + sq.y * cell + 5,
+          width: sq.size * cell - 10,
+          height: sq.size * cell - 10,
+          rx: 10,
+          class: "shape-fill-in",
+          fill: sq.size > 1 ? "rgba(76, 110, 245, 0.11)" : "rgba(43, 138, 62, 0.13)",
+          stroke: sq.size > 1 ? "rgba(76, 110, 245, 0.4)" : "none",
+          "stroke-width": sq.size > 1 ? 2 : 0,
+          "pointer-events": "none",
+        }, svg);
+      }
+    });
+
+    // Fills for right triangles when diagonals are enabled
+    (facts.triangles || []).forEach(function (tr) {
+      if (!tr.pts) return;
+      const pts = tr.pts.map(function (p) {
+        return (pad + p[0] * cell) + "," + (pad + p[1] * cell);
+      }).join(" ");
+      el("polygon", {
+        points: pts,
+        class: "shape-fill-in",
+        fill: "rgba(12, 133, 153, 0.12)",
+        "pointer-events": "none",
+      }, svg);
+    });
+
+    const matchWrap = document.createElement("div");
+    matchWrap.className = "match-wrap";
+    const trashEl = document.createElement("div");
+    trashEl.className = "drag-trash-zone";
+    trashEl.textContent = "🗑️ Drop here to remove";
+    drawMatchEdgesAndVerts(svg, validEdges, data.edges || [], coords, vertices, {
+      level: level, data: data, edgeSet: edgeSet,
+      sharedSet: sharedSet, looseSet: looseSet, initSet: initSet, isMove: isMove,
+      allowDiag: allowDiag, anim: anim, trashEl: trashEl,
+    });
+    matchWrap.appendChild(svg);
+    if (level.mode === "remove" || level.mode === "move_or_remove") matchWrap.appendChild(trashEl);
+    return matchWrap;
+  }
+
+  function drawMatchEdgesAndVerts(svg, validEdges, activeEdges, coords, vertices, ctx) {
+    const level = ctx.level;
+    const data = ctx.data;
+    const edgeSet = ctx.edgeSet;
+    const sharedSet = ctx.sharedSet;
+    const looseSet = ctx.looseSet;
+    const initSet = ctx.initSet;
+    const isMove = ctx.isMove;
+    const allowDiag = ctx.allowDiag;
+    const anim = ctx.anim;
+    const trashEl = ctx.trashEl;
+    const canRemove = level.mode === "remove" || level.mode === "move_or_remove";
+
+    const eligibleSlots = [];
+    const slotLines = [];
+
+    // Empty slots (suppress crossing diagonal slot in square+diag mode)
+    validEdges.forEach(function (eid) {
+      if (edgeSet.has(eid)) return;
+      if (allowDiag) {
+        if (eid.indexOf("d1:") === 0 && edgeSet.has("d2:" + eid.slice(3))) return;
+        if (eid.indexOf("d2:") === 0 && edgeSet.has("d1:" + eid.slice(3))) return;
+      }
+      const c = coords(eid);
+      const angleDeg = Math.atan2(c.y2 - c.y1, c.x2 - c.x1) * 180 / Math.PI;
+      eligibleSlots.push({ eid: eid, c: c, angleDeg: angleDeg });
+      const isDiagSlot = eid.indexOf("d1:") === 0 || eid.indexOf("d2:") === 0;
+      const showSlotPulse = !state.replayActive && isMove && !!state.selectedStick;
+      const sLine = el("line", {
+        x1: c.x1, y1: c.y1, x2: c.x2, y2: c.y2,
+        class: showSlotPulse ? "slot-pulse" : "",
+        stroke: isDiagSlot ? "rgba(12, 133, 153, 0.22)" : (showSlotPulse ? "rgba(76, 110, 245, 0.45)" : "rgba(108, 100, 90, 0.25)"),
+        "stroke-width": isDiagSlot ? 2.5 : (showSlotPulse ? 4.5 : 4),
+        "stroke-linecap": "round",
+        "stroke-dasharray": isDiagSlot ? "4 10" : "3 9",
+      }, svg);
+      slotLines.push(sLine);
+
+      if (!state.replayActive && isMove && state.selectedStick) {
+        const hit = el("line", {
+          x1: c.x1, y1: c.y1, x2: c.x2, y2: c.y2,
+          stroke: "transparent", "stroke-width": isDiagSlot ? 20 : 26, class: "hit",
+        }, svg);
+        hit.addEventListener("click", function () {
+          const from = state.selectedStick;
+          state.selectedStick = null;
+          data.edges = data.edges.filter(function (e) { return e !== from; }).concat([eid]).sort();
+          pushHistory();
+          SoundFX.stickPlace();
+          triggerAnim("stick_place", eid);
+          render();
+        });
+      } else if (!state.replayActive && level.mode === "move_or_remove" && !state.selectedStick) {
+        const hit = el("line", {
+          x1: c.x1, y1: c.y1, x2: c.x2, y2: c.y2,
+          stroke: "transparent", "stroke-width": isDiagSlot ? 18 : 22, class: "hit",
+        }, svg);
+        hit.addEventListener("click", function () {
+          data.edges = data.edges.concat([eid]).sort();
+          pushHistory();
+          SoundFX.stickPlace();
+          triggerAnim("stick_place", eid);
+          render();
+        });
+      } else if (!state.replayActive && level.mode === "remove" && initSet.has(eid)) {
+        const hit = el("line", {
+          x1: c.x1, y1: c.y1, x2: c.x2, y2: c.y2,
+          stroke: "transparent", "stroke-width": 24, class: "hit",
+        }, svg);
+        hit.addEventListener("click", function () {
+          data.edges = data.edges.concat([eid]).sort();
+          pushHistory();
+          SoundFX.stickPlace();
+          triggerAnim("stick_place", eid);
+          render();
+        });
+      }
+    });
+
+    const snapLayer = el("g", { class: "drag-snap-layer", "pointer-events": "none" }, svg);
+
+    // Active wooden sticks
+    activeEdges.forEach(function (eid) {
+      const c = coords(eid);
+      const isSel = state.selectedStick === eid;
+      const isShared = sharedSet.has(eid);
+      const isLoose = looseSet.has(eid);
+      const justPlaced = !!(anim && anim.type === "stick_place" && anim.key === eid);
+
+      const dx = c.x2 - c.x1;
+      const dy = c.y2 - c.y1;
+      const len = Math.hypot(dx, dy);
+      if (len < 1) return;
+      const ux = dx / len;
+      const uy = dy / len;
+      const inset = 10;
+      const x1 = c.x1 + ux * inset;
+      const y1 = c.y1 + uy * inset;
+      const x2 = c.x2 - ux * inset;
+      const y2 = c.y2 - uy * inset;
+      const stickAngle = Math.atan2(dy, dx) * 180 / Math.PI;
+
+      const stickG = el("g", justPlaced ? { class: "svg-pop", "pointer-events": "none" } : { "pointer-events": "none" }, svg);
+
+      if (isSel) {
+        el("line", {
+          x1: x1, y1: y1, x2: x2, y2: y2,
+          class: "pulse",
+          stroke: "#f59e0b",
+          "stroke-width": 20, "stroke-linecap": "round", opacity: 0.5,
+        }, stickG);
+      } else if (isShared) {
+        el("line", {
+          x1: x1, y1: y1, x2: x2, y2: y2,
+          stroke: "#2b8a3e", "stroke-width": 18, "stroke-linecap": "round", opacity: 0.28,
+        }, stickG);
+      } else if (isLoose) {
+        el("line", {
+          x1: x1, y1: y1, x2: x2, y2: y2,
+          stroke: "#e03131", "stroke-width": 17, "stroke-linecap": "round", opacity: 0.24,
+        }, stickG);
+      }
+
+      el("line", {
+        x1: x1, y1: y1, x2: x2, y2: y2,
+        stroke: isSel ? "#f59e0b" : "#d49b57",
+        "stroke-width": 10.5, "stroke-linecap": "round",
+      }, stickG);
+      el("line", {
+        x1: x1, y1: y1, x2: x2, y2: y2,
+        stroke: isSel ? "#fff3bf" : "#edd0a4",
+        "stroke-width": 3, "stroke-linecap": "round", opacity: 0.72,
+      }, stickG);
+      el("circle", {
+        cx: x2, cy: y2, r: 7.4,
+        fill: isLoose ? "#c92a2a" : "#e03131",
+        stroke: "#fff", "stroke-width": 1.8,
+      }, stickG);
+
+      if (!state.replayActive) {
+        const hit = el("line", {
+          x1: c.x1, y1: c.y1, x2: c.x2, y2: c.y2,
+          stroke: "transparent", "stroke-width": 30, "pointer-events": "stroke", class: "hit draggable",
+        }, svg);
+
+        let snappedEid = null;
+        let removeHot = false;
+
+        function clearDragVisuals() {
+          stickG.setAttribute("opacity", "1");
+          snapLayer.innerHTML = "";
+          slotLines.forEach(function (sl) { sl.classList.remove("slot-pulse"); });
+          if (trashEl) {
+            trashEl.classList.remove("visible");
+            trashEl.classList.remove("hot");
+          }
+        }
+
+        function findNearestSlot(clientX, clientY) {
+          if (!isMove) return null;
+          const pt = clientToSvg(svg, clientX, clientY);
+          let best = null;
+          let bestDist = 36;
+          eligibleSlots.forEach(function (sl) {
+            const d = pointToSegDist(pt.x, pt.y, sl.c.x1, sl.c.y1, sl.c.x2, sl.c.y2);
+            if (d < bestDist) {
+              bestDist = d;
+              best = sl;
+            }
+          });
+          return best;
+        }
+
+        attachDrag(hit, {
+          makeGhost: function () {
+            const svgRect = svg.getBoundingClientRect();
+            const scale = svg.viewBox.baseVal && svg.viewBox.baseVal.width
+              ? svgRect.width / svg.viewBox.baseVal.width
+              : 1;
+            return makeStickGhost(Math.max(52, len * scale), stickAngle);
+          },
+          onTap: function () {
+            if (level.mode === "remove") {
+              data.edges = data.edges.filter(function (e) { return e !== eid; });
+              pushHistory();
+              SoundFX.stickRemove();
+              render();
+            } else if (level.mode === "move_or_remove") {
+              if (state.selectedStick === eid) {
+                state.selectedStick = null;
+                data.edges = data.edges.filter(function (e) { return e !== eid; });
+                pushHistory();
+                SoundFX.stickRemove();
+                render();
+              } else {
+                state.selectedStick = eid;
+                SoundFX.stickPick();
+                render();
+              }
+            } else {
+              const picking = state.selectedStick !== eid;
+              state.selectedStick = picking ? eid : null;
+              if (picking) SoundFX.stickPick();
+              else SoundFX.select();
+              render();
+            }
+          },
+          onDragStart: function () {
+            snappedEid = null;
+            removeHot = false;
+            SoundFX.stickPick();
+            stickG.setAttribute("opacity", "0.25");
+            if (isMove) slotLines.forEach(function (sl) { sl.classList.add("slot-pulse"); });
+            if (canRemove && trashEl) trashEl.classList.add("visible");
+          },
+          onDragMove: function (mev, _ghost, setRot) {
+            snapLayer.innerHTML = "";
+            const best = findNearestSlot(mev.clientX, mev.clientY);
+            if (best) {
+              snappedEid = best.eid;
+              removeHot = false;
+              if (trashEl) trashEl.classList.remove("hot");
+              el("line", {
+                x1: best.c.x1, y1: best.c.y1, x2: best.c.x2, y2: best.c.y2,
+                stroke: "#4c6ef5", "stroke-width": 12, "stroke-linecap": "round", opacity: 0.45,
+              }, snapLayer);
+              if (setRot) setRot(best.angleDeg);
+            } else {
+              snappedEid = null;
+              if (setRot) setRot(stickAngle);
+              if (canRemove) {
+                const svgRect = svg.getBoundingClientRect();
+                const trashRect = trashEl ? trashEl.getBoundingClientRect() : null;
+                const outside = !hitTestRect(mev.clientX, mev.clientY, svgRect, 14);
+                const overTrash = trashRect && hitTestRect(mev.clientX, mev.clientY, trashRect, 8);
+                removeHot = outside || overTrash;
+                if (trashEl) trashEl.classList.toggle("hot", removeHot);
+              }
+            }
+          },
+          onDrop: function () {
+            const target = snappedEid;
+            const doRemove = removeHot;
+            clearDragVisuals();
+            if (target && isMove) {
+              state.selectedStick = null;
+              data.edges = data.edges.filter(function (e) { return e !== eid; }).concat([target]).sort();
+              pushHistory();
+              SoundFX.stickPlace();
+              triggerAnim("stick_place", target);
+              render();
+            } else if (doRemove && canRemove) {
+              state.selectedStick = null;
+              data.edges = data.edges.filter(function (e) { return e !== eid; });
+              pushHistory();
+              SoundFX.stickRemove();
+              render();
+            } else {
+              SoundFX.select();
+            }
+          },
+          onCancel: clearDragVisuals,
+        });
+      }
+    });
+
+    // Pegboard vertex dots
+    vertices.forEach(function (v) {
+      el("circle", {
+        cx: v.x, cy: v.y, r: 4,
+        fill: "var(--svg-peg)", opacity: 0.5, "pointer-events": "none",
+      }, svg);
+    });
+  }
+
+  function renderSymmetry(level, data, facts, anim) {
+    const cols = level.cols;
+    const rows = level.rows;
+    const axes = level.axes || ["v"];
+    const isDiag = axes.length === 1 && axes[0] === "d";
+    const hasV = axes.indexOf("v") >= 0;
+    const hasH = axes.indexOf("h") >= 0;
+    const cell = cols <= 4 ? 76 : cols <= 6 ? 58 : 44;
+    const pad = 30;
+    const W = cols * cell;
+    const H = rows * cell;
+
+    const svg = el("svg", {
+      class: "board-svg",
+      viewBox: "0 0 " + (W + pad * 2) + " " + (H + pad * 2),
+      role: "img",
+      "aria-label": level.title,
+    });
+
+    const sourceSet = new Set((level.source_cells || []).map(function (c) { return c[0] + "," + c[1]; }));
+    const userSet = new Set((data.user_cells || []).map(function (c) { return c[0] + "," + c[1]; }));
+
+    // Soft highlight around the locked source region
+    if (isDiag) {
+      el("polygon", {
+        points: pad + "," + pad + " " + (pad + W) + "," + pad + " " + (pad + W) + "," + (pad + H),
+        fill: "rgba(92, 124, 250, 0.08)", "pointer-events": "none",
+      }, svg);
+    } else {
+      const srcW = (hasV ? cols / 2 : cols) * cell;
+      const srcH = (hasH ? rows / 2 : rows) * cell;
+      el("rect", {
+        x: pad - 2, y: pad - 2, width: srcW + 4, height: srcH + 4,
+        rx: 14, fill: "rgba(92, 124, 250, 0.08)", stroke: "rgba(92, 124, 250, 0.25)",
+        "stroke-width": 1.5, "pointer-events": "none",
+      }, svg);
+    }
+
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const key = x + "," + y;
+        const isSrc = E.isSourceCell(x, y, axes, cols, rows);
+        const active = isSrc ? sourceSet.has(key) : userSet.has(key);
+
+        let fill = isSrc ? "var(--svg-tile-src)" : "var(--svg-tile)";
+        if (active) fill = isSrc ? "#5c7cfa" : (facts.solved ? "#2b8a3e" : "#d6336c");
+
+        const clsList = [];
+        if (!isSrc && !state.replayActive) clsList.push("hit");
+        if (anim && anim.type === "sym_tile" && anim.key === key) clsList.push("svg-tile-pop");
+        else if (facts.solved && !isSrc && active && !state.replayActive) clsList.push("svg-win-tile");
+
+        const rAttrs = {
+          x: pad + x * cell + 2.5,
+          y: pad + y * cell + 2.5,
+          width: cell - 5,
+          height: cell - 5,
+          rx: cols >= 8 ? 7 : 10,
+          fill: fill,
+          stroke: isSrc ? "var(--svg-tile-src-stroke)" : "var(--svg-tile-stroke)",
+          "stroke-width": 1.3,
+          class: clsList.join(" "),
+        };
+        if (facts.solved && !isSrc && active && !state.replayActive) {
+          rAttrs.style = "animation-delay: " + ((x + y) * 24) + "ms";
+        }
+        const r = el("rect", rAttrs, svg);
+
+        if (!isSrc && !state.replayActive) {
+          r.addEventListener("click", function () {
+            const exists = (data.user_cells || []).some(function (c) { return c[0] === x && c[1] === y; });
+            if (exists) {
+              data.user_cells = data.user_cells.filter(function (c) { return !(c[0] === x && c[1] === y); });
+              SoundFX.tileOff();
+            } else {
+              data.user_cells = (data.user_cells || []).concat([[x, y]]);
+              SoundFX.tileOn();
+              triggerAnim("sym_tile", key);
+            }
+            pushHistory();
+            render();
+          });
+        }
+      }
+    }
+
+    if (isDiag) {
+      el("line", {
+        x1: pad - 8, y1: pad - 8, x2: pad + W + 8, y2: pad + H + 8,
+        class: "mirror-shimmer",
+        stroke: "#0c8599", "stroke-width": 4.2, "stroke-dasharray": "9 6",
+        "stroke-linecap": "round", "pointer-events": "none",
+      }, svg);
+      const dLbl = el("text", {
+        x: pad + W - 2, y: pad - 12, "text-anchor": "end", "font-size": 11, "font-weight": 800, fill: "#0c8599",
+      }, svg);
+      dLbl.textContent = "DIAGONAL MIRROR";
+    } else {
+      if (hasV) {
+        const mx = pad + W / 2;
+        el("line", {
+          x1: mx, y1: pad - 12, x2: mx, y2: pad + H + 12,
+          class: "mirror-shimmer",
+          stroke: "#0c8599", "stroke-width": 4.2, "stroke-dasharray": "8 6",
+          "stroke-linecap": "round", "pointer-events": "none",
+        }, svg);
+        const lbl = el("text", {
+          x: mx, y: pad - 16, "text-anchor": "middle", "font-size": 11, "font-weight": 800, fill: "#0c8599",
+        }, svg);
+        lbl.textContent = hasH ? "MIRROR 1" : "MIRROR";
+      }
+
+      if (hasH) {
+        const my = pad + H / 2;
+        el("line", {
+          x1: pad - 12, y1: my, x2: pad + W + 12, y2: my,
+          class: "mirror-shimmer",
+          stroke: "#1098ad", "stroke-width": 4.2, "stroke-dasharray": "8 6",
+          "stroke-linecap": "round", "pointer-events": "none",
+        }, svg);
+        const hLbl = el("text", {
+          x: pad + W - 2, y: my - 8, "text-anchor": "end", "font-size": 11, "font-weight": 800, fill: "#1098ad",
+        }, svg);
+        hLbl.textContent = hasV ? "MIRROR 2" : "WATER";
+      }
+
+      if (hasV && hasH) {
+        const cx = pad + W / 2;
+        const cy = pad + H / 2;
+        el("circle", { cx: cx, cy: cy, r: 10, fill: "#0c8599", stroke: "#fff", "stroke-width": 2, "pointer-events": "none" }, svg);
+        const gem = el("text", { x: cx, y: cy + 4, "text-anchor": "middle", "font-size": 11, fill: "#fff", "pointer-events": "none" }, svg);
+        gem.textContent = "✦";
+      }
+    }
+
+    return svg;
+  }
+
+  function shapeEmojiText(shape) {
+    if (shape === "circle") return "●";
+    if (shape === "triangle") return "▲";
+    if (shape === "square") return "■";
+    if (shape === "star") return "★";
+    if (shape === "gift") return "🎁";
+    return shape;
+  }
+
+  function drawGiftBox(parent, cx, cy, size, extraClass) {
+    const half = size * 0.46;
+    const g = el("g", extraClass ? { class: extraClass } : {}, parent);
+    el("rect", {
+      x: cx - half, y: cy - half + 2, width: half * 2, height: half * 2 - 2,
+      rx: 6, fill: "#ffd43b", stroke: "#b45309", "stroke-width": 2.4,
+    }, g);
+    el("rect", { x: cx - 3.5, y: cy - half + 2, width: 7, height: half * 2 - 2, fill: "#e03131" }, g);
+    el("rect", { x: cx - half, y: cy - 2, width: half * 2, height: 6.5, fill: "#e03131" }, g);
+    el("circle", { cx: cx - 5, cy: cy - half, r: 4.5, fill: "#e03131", stroke: "#b45309", "stroke-width": 1.2 }, g);
+    el("circle", { cx: cx + 5, cy: cy - half, r: 4.5, fill: "#e03131", stroke: "#b45309", "stroke-width": 1.2 }, g);
+    return g;
+  }
+
+  function drawShape(parent, shape, cx, cy, size, locked, onClick, selected, extraClass) {
+    if (shape === "gift") {
+      return drawGiftBox(parent, cx, cy, size * 1.15, extraClass);
+    }
+    const target = extraClass ? el("g", { class: extraClass }, parent) : parent;
+    let node;
+    const stroke = selected ? "#4c6ef5" : (locked ? "var(--svg-shape-locked-stroke)" : "var(--svg-shape-stroke)");
+    const sw = selected ? 3.5 : (locked ? 2.2 : 2);
+    if (selected) {
+      el("circle", {
+        cx: cx, cy: cy, r: size * 0.62,
+        fill: "rgba(76, 110, 245, 0.16)", stroke: "#4c6ef5", "stroke-width": 2.5,
+      }, target);
+    }
+    if (shape === "circle") {
+      node = el("circle", { cx: cx, cy: cy, r: size * 0.44, fill: "#339af0", stroke: stroke, "stroke-width": sw }, target);
+    } else if (shape === "triangle") {
+      const h = size * 0.86;
+      const pts = cx + "," + (cy - h / 2) + " " + (cx - size * 0.48) + "," + (cy + h / 2) + " " + (cx + size * 0.48) + "," + (cy + h / 2);
+      node = el("polygon", { points: pts, fill: "#fab005", stroke: stroke, "stroke-width": sw, "stroke-linejoin": "round" }, target);
+    } else if (shape === "square") {
+      node = el("rect", {
+        x: cx - size * 0.42, y: cy - size * 0.42, width: size * 0.84, height: size * 0.84,
+        rx: 5, fill: "#e64980", stroke: stroke, "stroke-width": sw,
+      }, target);
+    } else {
+      const outer = size * 0.48;
+      const inner = size * 0.22;
+      const pts = [];
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        const r = i % 2 === 0 ? outer : inner;
+        pts.push((cx + Math.cos(a) * r).toFixed(1) + "," + (cy + Math.sin(a) * r).toFixed(1));
+      }
+      node = el("polygon", { points: pts.join(" "), fill: "#7950f2", stroke: stroke, "stroke-width": sw, "stroke-linejoin": "round" }, target);
+    }
+      if (onClick) {
+        node.setAttribute("class", "hit");
+        node.addEventListener("click", onClick);
+      }
+      return node;
+    }
+
+  function drawMiniScaleSvg(leftItems, rightItems, tilt, width, height, badgeText, badgeColor) {
+    const w = width || 160;
+    const h = height || 86;
+    const svg = el("svg", { viewBox: "0 0 " + w + " " + h, class: "mini-scale-svg" });
+    const cx = w / 2;
+    const pivotY = h * 0.48;
+    const angle = tilt === "left" ? -10 : tilt === "right" ? 10 : 0;
+
+    el("polygon", { points: cx + "," + pivotY + " " + (cx - 12) + "," + (h - 14) + " " + (cx + 12) + "," + (h - 14), fill: "var(--svg-stand)" }, svg);
+    el("rect", { x: cx - 22, y: h - 14, width: 44, height: 6, rx: 3, fill: "var(--svg-base)" }, svg);
+
+    const beam = el("g", {
+      style: "transform-origin: " + cx + "px " + pivotY + "px; transform: rotate(" + angle + "deg);",
+    }, svg);
+    const halfSpan = w * 0.32;
+    el("line", { x1: cx - halfSpan, y1: pivotY, x2: cx + halfSpan, y2: pivotY, stroke: badgeColor || "var(--svg-beam)", "stroke-width": 4.5, "stroke-linecap": "round" }, beam);
+    el("circle", { cx: cx, cy: pivotY, r: 4.5, fill: badgeColor || "var(--accent)" }, beam);
+
+    const panW = w * 0.16;
+    const lx = cx - halfSpan + 4;
+    const rx = cx + halfSpan - 4;
+    el("line", { x1: lx - panW, y1: pivotY + 12, x2: lx + panW, y2: pivotY + 12, stroke: "var(--svg-beam)", "stroke-width": 3.5, "stroke-linecap": "round" }, beam);
+    el("line", { x1: lx, y1: pivotY, x2: lx, y2: pivotY + 12, stroke: "var(--svg-rod)", "stroke-width": 2 }, beam);
+    el("line", { x1: rx - panW, y1: pivotY + 12, x2: rx + panW, y2: pivotY + 12, stroke: "var(--svg-beam)", "stroke-width": 3.5, "stroke-linecap": "round" }, beam);
+    el("line", { x1: rx, y1: pivotY, x2: rx, y2: pivotY + 12, stroke: "var(--svg-rod)", "stroke-width": 2 }, beam);
+
+    function paintPan(items, centerX) {
+      const n = items.length;
+      const sz = n >= 4 ? 13 : n === 3 ? 16 : 20;
+      const step = n >= 4 ? 12 : n === 3 ? 15 : 19;
+      items.forEach(function (sh, idx) {
+        const col = n >= 4 ? idx % 3 : idx;
+        const row = n >= 4 ? Math.floor(idx / 3) : 0;
+        const inRow = n >= 4 ? Math.min(3, n - row * 3) : n;
+        const px = centerX - ((inRow - 1) * step) / 2 + col * step;
+        drawShape(beam, sh, px, pivotY + 2 - row * 13, sz, false);
+      });
+    }
+    paintPan(leftItems, lx);
+    paintPan(rightItems, rx);
+
+    if (badgeText) {
+      const tx = el("text", { x: cx, y: 12, "text-anchor": "middle", "font-size": 10.5, "font-weight": 800, fill: badgeColor || "var(--text-muted)" }, svg);
+      tx.textContent = badgeText;
+    }
+    return svg;
+  }
+
+  function renderClueRowSvg(svg, clues) {
+    const cCount = clues.length;
+    if (!cCount) return;
+    const boxW = cCount === 1 ? 210 : cCount === 2 ? 182 : 124;
+    const gap = 8;
+    const totalW = cCount * boxW + (cCount - 1) * gap;
+    const startBX = (400 - totalW) / 2;
+
+    clues.forEach(function (clue, i) {
+      const bx = startBX + i * (boxW + gap);
+      const rectAttrs = {
+        x: bx, y: 6, width: boxW, height: 42, rx: 11,
+        fill: "var(--svg-clue-bg)", stroke: "var(--ok)", "stroke-width": 1.6,
+        class: "clue-box-drop",
+      };
+      if (clue.left && clue.left.length === 1) {
+        rectAttrs["data-clue-shape"] = clue.left[0];
+      }
+      el("rect", rectAttrs, svg);
+      const ck = el("text", { x: bx + 9, y: 18, "font-size": 10, "font-weight": 900, fill: "var(--ok)" }, svg);
+      ck.textContent = "✓";
+      const eqX = bx + boxW * 0.34;
+      clue.left.forEach(function (sh, k) {
+        drawShape(svg, sh, bx + 24 + k * 20, 27, 18, false);
+      });
+      const eq = el("text", {
+        x: eqX + 4, y: 32, "text-anchor": "middle", "font-size": 15, "font-weight": 800, fill: "var(--text)",
+      }, svg);
+      eq.textContent = "=";
+      const rLen = clue.right.length;
+      const avail = boxW - (eqX + 4 - bx) - 18;
+      const rStep = Math.min(20, avail / Math.max(1, rLen));
+      clue.right.forEach(function (sh, k) {
+        drawShape(svg, sh, eqX + 20 + k * rStep, 27, rLen >= 4 ? 14 : 17, false);
+      });
+    });
+  }
+
+  function renderScaleOrder(level, data, facts, anim) {
+    const wrap = document.createElement("div");
+    wrap.className = "scale-mode-wrap";
+
+    // Comparison mini-scales row
+    const compRow = document.createElement("div");
+    compRow.className = "order-comps";
+    const justPlacedOrder = !!(anim && anim.type === "order_slot");
+    (level.comparisons || []).forEach(function (comp, i) {
+      const card = document.createElement("div");
+      const status = (facts.comp_status || [])[i];
+      card.className = "order-comp-card"
+        + (status === true ? " match" : status === false ? " mismatch" : "")
+        + (justPlacedOrder && status === true ? " pop-spring" : "")
+        + (justPlacedOrder && status === false ? " bonk" : "");
+      const badge = status === true ? "✓ Matches!" : status === false ? "✗ Check!" : "";
+      const color = status === true ? "var(--ok)" : status === false ? "var(--bad)" : "var(--svg-beam)";
+      card.appendChild(drawMiniScaleSvg(comp.left, comp.right, comp.tilt, 148, 86, badge, color));
+      compRow.appendChild(card);
+    });
+    wrap.appendChild(compRow);
+
+    // Ranking slots: Lightest -> Heaviest
+    const slotArea = document.createElement("div");
+    slotArea.className = "order-slots-area";
+    const lblRow = document.createElement("div");
+    lblRow.className = "order-axis-labels";
+    lblRow.innerHTML = "<span>🪶 Lightest</span><span>Heaviest 🪨</span>";
+    slotArea.appendChild(lblRow);
+
+    const slotsRow = document.createElement("div");
+    slotsRow.className = "order-slots-row";
+    const order = data.order || [];
+    const slotEls = [];
+
+    function findHoveredOrderSlot(cx, cy) {
+      let best = -1;
+      for (let k = 0; k < slotEls.length; k++) {
+        if (hitTestRect(cx, cy, slotEls[k].getBoundingClientRect(), 8)) {
+          best = k;
+          break;
+        }
+      }
+      return best;
+    }
+    function clearOrderHover() {
+      slotEls.forEach(function (se) { se.classList.remove("drop-hover"); });
+    }
+
+    order.forEach(function (sh, i) {
+      const slot = document.createElement("button");
+      const slotAnim = justPlacedOrder && anim.key === String(i);
+      slot.className = "order-slot" + (sh ? " filled draggable" : "") + (facts.solved ? " solved-slot" : "") + (slotAnim ? " pop-spring" : "");
+      slot.dataset.slotIdx = String(i);
+      slot.disabled = state.replayActive;
+      const num = document.createElement("span");
+      num.className = "order-slot-num";
+      num.textContent = String(i + 1);
+      slot.appendChild(num);
+
+      if (sh) {
+        const sSvg = el("svg", { viewBox: "0 0 44 44", width: 42, height: 42 });
+        drawShape(sSvg, sh, 22, 22, 34, false);
+        slot.appendChild(sSvg);
+        attachDrag(slot, {
+          disabled: state.replayActive,
+          makeGhost: function () { return makeShapeGhost(sh, 1); },
+          onTap: function () {
+            data.order[i] = null;
+            pushHistory();
+            SoundFX.tileOff();
+            render();
+          },
+          onDragStart: function () {
+            SoundFX.select();
+            slot.style.opacity = "0.35";
+          },
+          onDragMove: function (mev) {
+            clearOrderHover();
+            const hIdx = findHoveredOrderSlot(mev.clientX, mev.clientY);
+            if (hIdx >= 0 && hIdx !== i) slotEls[hIdx].classList.add("drop-hover");
+          },
+          onDrop: function (uev) {
+            clearOrderHover();
+            slot.style.opacity = "";
+            const hIdx = findHoveredOrderSlot(uev.clientX, uev.clientY);
+            if (hIdx >= 0 && hIdx !== i) {
+              const tmp = data.order[hIdx];
+              data.order[hIdx] = data.order[i];
+              data.order[i] = tmp;
+              pushHistory();
+              SoundFX.tileOn();
+              triggerAnim("order_slot", String(hIdx));
+              render();
+            } else if (!hitTestRect(uev.clientX, uev.clientY, slotArea.getBoundingClientRect(), 18)) {
+              data.order[i] = null;
+              pushHistory();
+              SoundFX.tileOff();
+              render();
+            }
+          },
+          onCancel: function () {
+            clearOrderHover();
+            slot.style.opacity = "";
+          },
+        });
+      } else {
+        const dot = document.createElement("span");
+        dot.className = "order-slot-q";
+        dot.textContent = "?";
+        slot.appendChild(dot);
+      }
+      slotEls.push(slot);
+      slotsRow.appendChild(slot);
+      if (i < order.length - 1) {
+        const arr = document.createElement("span");
+        arr.className = "order-lt";
+        arr.textContent = "<";
+        slotsRow.appendChild(arr);
+      }
+    });
+    slotArea.appendChild(slotsRow);
+    wrap.appendChild(slotArea);
+
+    // Remaining shapes tray (draggable onto any slot!)
+    const placedSet = new Set(order.filter(Boolean));
+    const tray = document.createElement("div");
+    tray.className = "scale-palette";
+    // Visible drag affordance grip indicator for draggable tray buttons
+    (level.shapes || []).forEach(function (sh) {
+      const used = placedSet.has(sh);
+      const btn = document.createElement("button");
+      btn.className = "shape-pick-btn" + (used ? "" : " draggable");
+      btn.disabled = used || state.replayActive;
+      const grip = document.createElement("span");
+      grip.className = "drag-grip";
+      grip.setAttribute("aria-hidden", "true");
+      grip.textContent = "⋮⋮";
+      btn.appendChild(grip);
+      const sSvg = el("svg", { viewBox: "0 0 36 36", width: 30, height: 30 });
+      drawShape(sSvg, sh, 18, 18, 28, false);
+      btn.appendChild(sSvg);
+      const tx = document.createElement("span");
+      tx.textContent = E.SHAPE_LABELS[sh] || sh;
+      btn.appendChild(tx);
+      attachDrag(btn, {
+        disabled: used || state.replayActive,
+        makeGhost: function () { return makeShapeGhost(sh, 1); },
+        onTap: function () {
+          const emptyIdx = data.order.indexOf(null);
+          if (emptyIdx < 0) return;
+          data.order[emptyIdx] = sh;
+          pushHistory();
+          SoundFX.tileOn();
+          triggerAnim("order_slot", String(emptyIdx));
+          render();
+        },
+        onDragStart: function () {
+          SoundFX.select();
+          slotEls.forEach(function (se) { if (!se.classList.contains("filled")) se.classList.add("drop-hover"); });
+        },
+        onDragMove: function (mev) {
+          clearOrderHover();
+          const hIdx = findHoveredOrderSlot(mev.clientX, mev.clientY);
+          if (hIdx >= 0) slotEls[hIdx].classList.add("drop-hover");
+        },
+        onDrop: function (uev) {
+          clearOrderHover();
+          const hIdx = findHoveredOrderSlot(uev.clientX, uev.clientY);
+          if (hIdx >= 0) {
+            data.order[hIdx] = sh;
+            pushHistory();
+            SoundFX.tileOn();
+            triggerAnim("order_slot", String(hIdx));
+            render();
+          }
+        },
+        onCancel: clearOrderHover,
+      });
+      tray.appendChild(btn);
+    });
+    wrap.appendChild(tray);
+
+    return wrap;
+  }
+
+  function renderScaleLocked(level, data, facts, anim) {
+    const isExact = level.kind === "exact_slots";
+    const wrap = document.createElement("div");
+    wrap.className = "scale-mode-wrap";
+
+    const clues = level.clues || [];
+    const clueTop = clues.length >= 3 ? 62 : 52;
+    const svg = el("svg", {
+      class: "board-svg",
+      viewBox: "0 0 400 " + (175 + clueTop),
+      role: "img",
+      "aria-label": level.title,
+    });
+    renderClueRowSvg(svg, clues);
+
+    const shiftY = clueTop - 52;
+    const baseG = el("g", { transform: "translate(0," + shiftY + ")" }, svg);
+
+    el("polygon", { points: "200,92 174,178 226,178", fill: "var(--svg-stand)" }, baseG);
+    el("rect", { x: 145, y: 178, width: 110, height: 11, rx: 5.5, fill: "var(--svg-base)" }, baseG);
+
+    const lockedBeam = !facts.checked;
+    const angle = lockedBeam ? 0 : (facts.tilt === "left" ? -11 : facts.tilt === "right" ? 11 : 0);
+    const beamAttrs = {
+      id: "scale-beam",
+      style: "transform: rotate(" + angle + "deg)",
+    };
+    if (anim && anim.type === "scale_tilt" && anim.extra) {
+      beamAttrs.class = "beam-swing";
+      beamAttrs.style = "--tilt-from: " + anim.extra.from + "deg; --tilt-to: " + anim.extra.to + "deg; transform: rotate(" + anim.extra.to + "deg)";
+    }
+    const beam = el("g", beamAttrs, baseG);
+
+    el("line", {
+      x1: 68, y1: 92, x2: 332, y2: 92,
+      stroke: facts.solved ? "var(--ok)" : (lockedBeam ? "var(--svg-beam)" : "var(--bad)"),
+      "stroke-width": 8, "stroke-linecap": "round",
+    }, beam);
+    el("circle", {
+      cx: 200, cy: 92, r: 9,
+      fill: facts.solved ? "var(--ok)" : (lockedBeam ? "var(--accent)" : "var(--bad)"),
+      stroke: "#fff", "stroke-width": 2,
+    }, beam);
+
+    el("line", { x1: 30, y1: 116, x2: 118, y2: 116, stroke: "var(--svg-beam)", "stroke-width": 6, "stroke-linecap": "round" }, beam);
+    el("line", { x1: 74, y1: 92, x2: 74, y2: 116, stroke: "var(--svg-rod)", "stroke-width": 3 }, beam);
+
+    el("line", { x1: 282, y1: 116, x2: 370, y2: 116, stroke: "var(--svg-beam)", "stroke-width": 6, "stroke-linecap": "round" }, beam);
+    el("line", { x1: 326, y1: 92, x2: 326, y2: 116, stroke: "var(--svg-rod)", "stroke-width": 3 }, beam);
+
+    // Visible lock blocks under beam ends when locked
+    if (lockedBeam) {
+      [74, 326].forEach(function (bx) {
+        el("rect", { x: bx - 14, y: 119, width: 28, height: 59, rx: 6, fill: "var(--svg-lock-bg)", stroke: "var(--svg-lock-stroke)", "stroke-width": 1.6, "stroke-dasharray": "4 3" }, baseG);
+        const lk = el("text", { x: bx, y: 152, "text-anchor": "middle", "font-size": 15 }, baseG);
+        lk.textContent = "🔒";
+      });
+    }
+
+    const leftPan = level.left_pan || [];
+    leftPan.forEach(function (sh, i) {
+      const step = leftPan.length >= 3 ? 26 : 32;
+      const sx = 74 - ((leftPan.length - 1) * step) / 2;
+      drawShape(beam, sh, sx + i * step, 98, leftPan.length >= 3 ? 23 : 27, false);
+    });
+
+    const locked = level.right_locked || [];
+    const added = data.right_pan || [];
+    const maxLen = isExact ? level.slot_limit : 10;
+
+    // Visible SVG right-pan drop target
+    const showIdlePanHint = !isExact && added.length === 0 && !facts.checked && !state.replayActive;
+    const rightDropZone = el("rect", {
+      x: 266, y: 36, width: 120, height: 92, rx: 14,
+      class: "pan-drop-zone" + (showIdlePanHint ? " hint-idle" : ""),
+    }, baseG);
+    if (showIdlePanHint) {
+      const dh = el("text", {
+        x: 326, y: 68, "text-anchor": "middle", "font-size": 11, "font-weight": 800,
+        fill: "#4c6ef5", opacity: 0.72, "pointer-events": "none",
+      }, baseG);
+      dh.textContent = "Drop here";
+    }
+
+    const exactSlotRects = [];
+    const isPanAdd = !!(anim && anim.type === "pan_add" && anim.extra);
+
+    if (isExact) {
+      const slots = level.slot_limit || 2;
+      const step = slots === 3 ? 28 : 34;
+      const sx = 326 - ((slots - 1) * step) / 2;
+      for (let i = 0; i < slots; i++) {
+        const px = sx + i * step;
+        const slotRect = el("rect", {
+          x: px - 12, y: 86, width: 24, height: 24, rx: 6,
+          "data-exact-slot": String(i),
+          fill: added[i] ? "rgba(76,110,245,0.08)" : "var(--svg-slot-bg)",
+          stroke: added[i] ? "var(--svg-lock-stroke)" : "var(--accent)",
+          "stroke-width": added[i] ? 1 : 1.8,
+          "stroke-dasharray": added[i] ? "none" : "4 3",
+        }, beam);
+        exactSlotRects.push(slotRect);
+        if (added[i]) {
+          (function (idx) {
+            const isNew = isPanAdd && idx >= anim.extra.start && idx < anim.extra.start + anim.extra.count;
+            const canDragPan = !state.replayActive && !facts.checked;
+            const grabG = canDragPan ? el("g", { class: "hit draggable" }, beam) : beam;
+            if (canDragPan) {
+              el("circle", { cx: px, cy: 98, r: 18, fill: "transparent" }, grabG);
+            }
+            const shNode = drawShape(grabG, added[idx], px, 98, 22, false, null, false, isNew ? "svg-pop" : "");
+            if (canDragPan && shNode) {
+              shNode.setAttribute("pointer-events", "none");
+              attachDrag(grabG, {
+                makeGhost: function () { return makeShapeGhost(added[idx], 1); },
+                onTap: function () {
+                  data.right_pan.splice(idx, 1);
+                  data.notice = "";
+                  SoundFX.remove();
+                  render();
+                },
+                onDragStart: function () {
+                  grabG.setAttribute("opacity", "0.28");
+                  SoundFX.select();
+                },
+                onDrop: function (uev) {
+                  grabG.setAttribute("opacity", "1");
+                  if (!hitTestRect(uev.clientX, uev.clientY, rightDropZone.getBoundingClientRect(), 16)) {
+                    data.right_pan.splice(idx, 1);
+                    data.notice = "";
+                    SoundFX.remove();
+                    render();
+                  }
+                },
+                onCancel: function () { grabG.setAttribute("opacity", "1"); },
+              });
+            }
+          })(i);
+        }
+      }
+    } else {
+      const totalRight = locked.length + added.length;
+      locked.forEach(function (sh, i) {
+        const col = i % 3;
+        const row = Math.floor(i / 3);
+        const inRow = Math.min(3, totalRight - row * 3);
+        const sx = 326 - ((inRow - 1) * 26) / 2;
+        drawShape(beam, sh, sx + col * 26, 99 - row * 24, 24, true);
+      });
+      added.forEach(function (sh, i) {
+        const pos = locked.length + i;
+        const col = pos % 3;
+        const row = Math.floor(pos / 3);
+        const inRow = Math.min(3, totalRight - row * 3);
+        const sx = 326 - ((inRow - 1) * 26) / 2;
+        const px = sx + col * 26;
+        const py = 99 - row * 24;
+        const isNew = isPanAdd && i >= anim.extra.start && i < anim.extra.start + anim.extra.count;
+        const canDragPan = !state.replayActive && !facts.checked;
+        const grabG = canDragPan ? el("g", { class: "hit draggable" }, beam) : beam;
+        if (canDragPan) {
+          el("circle", { cx: px, cy: py, r: 18, fill: "transparent" }, grabG);
+        }
+        const shNode = drawShape(grabG, sh, px, py, 21, false, null, false, isNew ? "svg-pop" : "");
+        if (canDragPan && shNode) {
+          shNode.setAttribute("pointer-events", "none");
+          attachDrag(grabG, {
+            makeGhost: function () { return makeShapeGhost(sh, 1); },
+            onTap: function () {
+              data.right_pan.splice(i, 1);
+              data.notice = "";
+              SoundFX.remove();
+              render();
+            },
+            onDragStart: function () {
+              grabG.setAttribute("opacity", "0.28");
+              SoundFX.select();
+            },
+            onDrop: function (uev) {
+              grabG.setAttribute("opacity", "1");
+              if (!hitTestRect(uev.clientX, uev.clientY, rightDropZone.getBoundingClientRect(), 16)) {
+                data.right_pan.splice(i, 1);
+                data.notice = "";
+                SoundFX.remove();
+                render();
+              }
+            },
+            onCancel: function () { grabG.setAttribute("opacity", "1"); },
+          });
+        }
+      });
+    }
+
+    const cap = el("text", {
+      x: 200, y: 208, "text-anchor": "middle", "font-size": 14, "font-weight": 800,
+      fill: facts.solved ? "var(--ok)" : (lockedBeam ? "var(--accent)" : "var(--bad)"),
+    }, baseG);
+    cap.textContent = facts.solved
+      ? "BALANCED!"
+      : lockedBeam
+        ? "LOCKED — ready to weigh!"
+        : (facts.tilt === "left" ? "Left was heavier!" : "Right was heavier!");
+
+    wrap.appendChild(svg);
+
+    if (data.notice) {
+      const n = document.createElement("div");
+      n.className = "scale-notice warn " + (anim && anim.type === "scale_warn" ? "bonk" : "notice-pop");
+      n.textContent = data.notice;
+      wrap.appendChild(n);
+    } else if (data.last_note && !facts.solved && !facts.checked) {
+      const prev = document.createElement("div");
+      prev.className = "scale-notice notice-pop";
+      const label = data.last_note.tilt === "left" ? "Left was heavier" : "Right was heavier";
+      prev.textContent = "Last try (" + data.last_note.summary + "): " + label;
+      wrap.appendChild(prev);
+    }
+
+    // Palette + Weigh button
+    const pal = document.createElement("div");
+    pal.className = "scale-palette";
+
+    if (isExact) {
+      const paletteShapes = level.palette || ["circle", "triangle", "square", "star"];
+      function findExactSlotHover(cx, cy) {
+        for (let k = 0; k < exactSlotRects.length; k++) {
+          if (hitTestRect(cx, cy, exactSlotRects[k].getBoundingClientRect(), 6)) return k;
+        }
+        return -1;
+      }
+      paletteShapes.forEach(function (sh) {
+        const canDragPal = !state.replayActive && !facts.checked;
+        const btn = document.createElement("button");
+        btn.className = "shape-pick-btn" + (canDragPal ? " draggable" : "");
+        btn.disabled = !canDragPal;
+        const grip = document.createElement("span");
+        grip.className = "drag-grip";
+        grip.setAttribute("aria-hidden", "true");
+        grip.textContent = "⋮⋮";
+        btn.appendChild(grip);
+        const sSvg = el("svg", { viewBox: "0 0 36 36", width: 26, height: 26 });
+        drawShape(sSvg, sh, 18, 18, 26, false);
+        btn.appendChild(sSvg);
+        const tx = document.createElement("span");
+        tx.textContent = E.SHAPE_LABELS[sh] || sh;
+        btn.appendChild(tx);
+        attachDrag(btn, {
+          disabled: !canDragPal,
+          makeGhost: function () { return makeShapeGhost(sh, 1); },
+          onTap: function () {
+            if (added.length >= maxLen) return;
+            const start = data.right_pan.length;
+            data.right_pan.push(sh);
+            data.notice = "";
+            SoundFX.place();
+            triggerAnim("pan_add", "right", { start: start, count: 1 });
+            render();
+          },
+          onDragStart: function () {
+            SoundFX.select();
+            rightDropZone.classList.add("active");
+          },
+          onDragMove: function (mev) {
+            const overPan = hitTestRect(mev.clientX, mev.clientY, rightDropZone.getBoundingClientRect(), 18);
+            rightDropZone.classList.toggle("hot", overPan);
+          },
+          onDrop: function (uev) {
+            rightDropZone.classList.remove("active", "hot");
+            const sIdx = findExactSlotHover(uev.clientX, uev.clientY);
+            if (sIdx >= 0) {
+              if (sIdx < data.right_pan.length) {
+                data.right_pan[sIdx] = sh;
+                triggerAnim("pan_add", "right", { start: sIdx, count: 1 });
+              } else if (data.right_pan.length < maxLen) {
+                const start = data.right_pan.length;
+                data.right_pan.push(sh);
+                triggerAnim("pan_add", "right", { start: start, count: 1 });
+              }
+              data.notice = "";
+              SoundFX.place();
+              render();
+            } else if (hitTestRect(uev.clientX, uev.clientY, rightDropZone.getBoundingClientRect(), 18) && data.right_pan.length < maxLen) {
+              const start = data.right_pan.length;
+              data.right_pan.push(sh);
+              data.notice = "";
+              SoundFX.place();
+              triggerAnim("pan_add", "right", { start: start, count: 1 });
+              render();
+            }
+          },
+          onCancel: function () { rightDropZone.classList.remove("active", "hot"); },
+        });
+        pal.appendChild(btn);
+      });
+    } else {
+      // Draggable Montessori weight packs (1, 2, 3 circles) — no more +1 clicking!
+      [1, 2, 3].forEach(function (cnt) {
+        const disabledPack = state.replayActive || facts.checked || (added.length + cnt > maxLen);
+        const btn = document.createElement("button");
+        btn.className = "weight-pack-btn" + (disabledPack ? "" : " draggable");
+        btn.disabled = disabledPack;
+        btn.title = "Drag " + cnt + " onto the right pan";
+        const grip = document.createElement("span");
+        grip.className = "drag-grip";
+        grip.setAttribute("aria-hidden", "true");
+        grip.textContent = "⋮⋮";
+        const dots = document.createElement("span");
+        dots.className = "weight-pack-dots";
+        for (let k = 0; k < cnt; k++) {
+          const d = document.createElement("span");
+          d.className = "weight-pack-dot";
+          dots.appendChild(d);
+        }
+        const num = document.createElement("span");
+        num.className = "weight-pack-num";
+        num.textContent = String(cnt);
+        btn.appendChild(grip);
+        btn.appendChild(dots);
+        btn.appendChild(num);
+
+        function addPack() {
+          if (data.right_pan.length + cnt > maxLen) return;
+          const start = data.right_pan.length;
+          for (let k = 0; k < cnt; k++) data.right_pan.push("circle");
+          data.notice = "";
+          SoundFX.place();
+          triggerAnim("pan_add", "right", { start: start, count: cnt });
+          render();
+        }
+
+        attachDrag(btn, {
+          disabled: disabledPack,
+          makeGhost: function () { return makeShapeGhost("circle", cnt); },
+          onTap: addPack,
+          onDragStart: function () {
+            SoundFX.select();
+            rightDropZone.classList.add("active");
+          },
+          onDragMove: function (mev) {
+            const overPan = hitTestRect(mev.clientX, mev.clientY, rightDropZone.getBoundingClientRect(), 20);
+            rightDropZone.classList.toggle("hot", overPan);
+          },
+          onDrop: function (uev) {
+            rightDropZone.classList.remove("active", "hot");
+            if (hitTestRect(uev.clientX, uev.clientY, rightDropZone.getBoundingClientRect(), 20)) {
+              addPack();
+            }
+          },
+          onCancel: function () { rightDropZone.classList.remove("active", "hot"); },
+        });
+        pal.appendChild(btn);
+      });
+    }
+
+    const clrB = document.createElement("button");
+    clrB.className = "big-pill-btn";
+    clrB.textContent = "🧹 Clear";
+    clrB.disabled = state.replayActive || facts.checked || !added.length;
+    clrB.addEventListener("click", function () {
+      data.right_pan = [];
+      data.notice = "";
+      SoundFX.reset();
+      render();
+    });
+    pal.appendChild(clrB);
+
+    const weighB = document.createElement("button");
+    weighB.className = "big-pill-btn weigh-btn";
+    weighB.textContent = "⚖️ Weigh!";
+    weighB.disabled = state.replayActive || facts.checked || (isExact ? added.length !== level.slot_limit : added.length === 0);
+    weighB.addEventListener("click", function () {
+      if (isExact && level.forbid_same_as_left && E.sameMultiset(data.right_pan, level.left_pan)) {
+        data.notice = "Pick a DIFFERENT mix than the left pan!";
+        SoundFX.bonk();
+        triggerAnim("scale_warn");
+        render();
+        return;
+      }
+      data.checked = true;
+      data.attempts = (data.attempts || 0) + 1;
+      data.notice = "";
+      const after = E.analyze(level, data);
+      if (after.solved) {
+        data.last_tilt = "balanced";
+        SoundFX.scaleBalance();
+        triggerAnim("scale_tilt", "0");
+        pushHistory();
+        render();
+      } else {
+        data.last_tilt = after.actual_tilt;
+        const summary = isExact
+          ? data.right_pan.map(shapeEmojiText).join(" ")
+          : (data.right_pan.length + " " + (data.right_pan.length === 1 ? "circle" : "circles"));
+        data.last_note = { summary: summary, tilt: after.actual_tilt };
+        SoundFX.scaleWeigh();
+        SoundFX.scaleTiltWrong();
+        triggerAnim("scale_tilt", after.actual_tilt, { from: 0, to: after.actual_tilt === "left" ? -11 : 11 });
+        render();
+        state.weighTimer = setTimeout(function () {
+          state.weighTimer = null;
+          data.right_pan = [];
+          data.checked = false;
+          data.last_tilt = null;
+          render();
+        }, 1150);
+      }
+    });
+    pal.appendChild(weighB);
+
+    wrap.appendChild(pal);
+    return wrap;
+  }
+
+  function renderScaleBroken(level, data, facts, anim) {
+    const wrap = document.createElement("div");
+    wrap.className = "scale-mode-wrap";
+
+    const clueSvg = el("svg", { class: "board-svg", viewBox: "0 0 400 56" });
+    renderClueRowSvg(clueSvg, level.clues || []);
+    wrap.appendChild(clueSvg);
+
+    const grid = document.createElement("div");
+    grid.className = "broken-grid";
+    const wrongSet = new Set(data.wrong_picks || []);
+
+    (level.candidates || []).forEach(function (cand, idx) {
+      const isRightPick = facts.solved && data.picked === idx;
+      const isWrong = wrongSet.has(idx);
+      const justWon = !!(anim && anim.type === "broken_win" && anim.key === String(idx));
+      const justWrong = !!(anim && anim.type === "broken_wrong" && anim.key === String(idx));
+      const btn = document.createElement("button");
+      btn.className = "broken-card"
+        + (isRightPick ? " liar-found" : "")
+        + (isWrong ? " truth-picked" : "")
+        + (justWon ? " pop-spring" : "")
+        + (justWrong ? " bonk" : "");
+      btn.disabled = state.replayActive || facts.solved || isWrong;
+
+      const label = isRightPick
+        ? "BROKEN! (Caught it)"
+        : (isWrong ? "✓ Tells the truth" : "Scale #" + (idx + 1));
+      const color = isRightPick ? "var(--ok)" : (isWrong ? "var(--text-muted)" : "var(--svg-beam)");
+      btn.appendChild(drawMiniScaleSvg(cand.left, cand.right, cand.tilt, 168, 96, label, color));
+
+      btn.addEventListener("click", function () {
+        if (facts.solved) return;
+        if (idx === level.solution.broken_index) {
+          data.picked = idx;
+          triggerAnim("broken_win", String(idx));
+          pushHistory();
+          render();
+        } else {
+          if (data.wrong_picks.indexOf(idx) < 0) data.wrong_picks.push(idx);
+          data.picked = idx;
+          SoundFX.bonk();
+          triggerAnim("broken_wrong", String(idx));
+          pushHistory();
+          render();
+        }
+      });
+      grid.appendChild(btn);
+    });
+    wrap.appendChild(grid);
+
+    if (wrongSet.size > 0 && !facts.solved) {
+      const n = document.createElement("div");
+      n.className = "scale-notice warn notice-pop";
+      n.textContent = "That scale matches the clues! Check the remaining ones.";
+      wrap.appendChild(n);
+    }
+
+    return wrap;
+  }
+
+  function renderScaleTransform(level, data, facts, anim) {
+    const wrap = document.createElement("div");
+    wrap.className = "scale-mode-wrap";
+
+    const clues = level.clues || [];
+    const clueTop = clues.length >= 3 ? 62 : 52;
+    const svg = el("svg", {
+      class: "board-svg",
+      viewBox: "0 0 400 " + (175 + clueTop),
+      role: "img",
+      "aria-label": level.title,
+    });
+    renderClueRowSvg(svg, clues);
+
+    const shiftY = clueTop - 52;
+    const baseG = el("g", { transform: "translate(0," + shiftY + ")" }, svg);
+
+    el("polygon", { points: "200,92 174,178 226,178", fill: "var(--svg-stand)" }, baseG);
+    el("rect", { x: 145, y: 178, width: 110, height: 11, rx: 5.5, fill: "var(--svg-base)" }, baseG);
+
+    const beam = el("g", { id: "scale-beam", style: "transform: rotate(0deg)" }, baseG);
+    el("line", {
+      x1: 58, y1: 92, x2: 342, y2: 92,
+      stroke: facts.solved ? "var(--ok)" : "var(--svg-beam)",
+      "stroke-width": 8, "stroke-linecap": "round",
+    }, beam);
+    el("circle", {
+      cx: 200, cy: 92, r: 9,
+      fill: facts.solved ? "var(--ok)" : "var(--accent)", stroke: "#fff", "stroke-width": 2,
+    }, beam);
+
+    el("line", { x1: 20, y1: 118, x2: 132, y2: 118, stroke: "var(--svg-beam)", "stroke-width": 6, "stroke-linecap": "round" }, beam);
+    el("line", { x1: 76, y1: 92, x2: 76, y2: 118, stroke: "var(--svg-rod)", "stroke-width": 3 }, beam);
+
+    el("line", { x1: 268, y1: 118, x2: 380, y2: 118, stroke: "var(--svg-beam)", "stroke-width": 6, "stroke-linecap": "round" }, beam);
+    el("line", { x1: 324, y1: 92, x2: 324, y2: 118, stroke: "var(--svg-rod)", "stroke-width": 3 }, beam);
+
+    const leftDropZone = el("rect", { x: 16, y: 34, width: 120, height: 96, rx: 14, class: "pan-drop-zone" }, baseG);
+    const rightDropZone = el("rect", { x: 264, y: 34, width: 120, height: 96, rx: 14, class: "pan-drop-zone" }, baseG);
+    const panNodes = { left: [], right: [] };
+
+    function drawPanItems(items, centerX, side) {
+      const n = items.length;
+      const perRow = n > 6 ? 4 : 3;
+      const step = n > 6 ? 25 : 30;
+      const sz = n > 6 ? 21 : 25;
+      const isSwappedSide = !!(anim && anim.type === "transform_swap" && anim.key === side && anim.extra);
+      const oppSide = side === "left" ? "right" : "left";
+      const oppZone = side === "left" ? rightDropZone : leftDropZone;
+
+      items.forEach(function (sh, i) {
+        const col = i % perRow;
+        const row = Math.floor(i / perRow);
+        const inRow = Math.min(perRow, n - row * perRow);
+        const sx = centerX - ((inRow - 1) * step) / 2;
+        const isSel = !!(state.selectedTransform && state.selectedTransform.side === side && state.selectedTransform.index === i);
+        const isNew = isSwappedSide && i >= anim.extra.start && i < anim.extra.start + anim.extra.count;
+        const extraClass = (sh === "gift" && facts.solved)
+          ? "svg-gift-win"
+          : (isNew ? "svg-pop" : "");
+        const px = sx + col * step;
+        const py = 100 - row * 26;
+        const canDragItem = sh !== "gift" && !state.replayActive && !facts.solved;
+        const grabG = canDragItem ? el("g", { class: "hit draggable" }, beam) : beam;
+        if (canDragItem) {
+          el("circle", { cx: px, cy: py, r: 18, fill: "transparent" }, grabG);
+        }
+        const node = drawShape(grabG, sh, px, py, sz, false, null, isSel, extraClass);
+        panNodes[side].push({ shape: sh, node: node });
+
+        if (canDragItem && node) {
+          node.setAttribute("pointer-events", "none");
+          const rule = E.getTransformRule(level, sh);
+          const oppArr = oppSide === "left" ? data.left_pan : data.right_pan;
+          const panArr = side === "left" ? data.left_pan : data.right_pan;
+          const canCancel = oppArr.indexOf(sh) >= 0;
+
+          function getMatchingClue() {
+            return svg.querySelector('.clue-box-drop[data-clue-shape="' + sh + '"]');
+          }
+          function clearTransformHighlights() {
+            grabG.setAttribute("opacity", "1");
+            oppZone.classList.remove("active", "hot");
+            panNodes[oppSide].forEach(function (item) {
+              if (item.node) item.node.classList.remove("twin-target");
+            });
+            const cl = getMatchingClue();
+            if (cl) cl.classList.remove("active", "hot");
+          }
+
+          attachDrag(grabG, {
+            makeGhost: function () { return makeShapeGhost(sh, 1); },
+            onTap: function () {
+              if (isSel) state.selectedTransform = null;
+              else state.selectedTransform = { side: side, index: i };
+              SoundFX.select();
+              render();
+            },
+            onDragStart: function () {
+              SoundFX.select();
+              grabG.setAttribute("opacity", "0.28");
+              if (canCancel) {
+                oppZone.classList.add("active");
+                panNodes[oppSide].forEach(function (item) {
+                  if (item.shape === sh && item.node) item.node.classList.add("twin-target");
+                });
+              }
+              const cl = rule ? getMatchingClue() : null;
+              if (cl) cl.classList.add("active");
+            },
+            onDragMove: function (mev) {
+              const overOpp = canCancel && hitTestRect(mev.clientX, mev.clientY, oppZone.getBoundingClientRect(), 14);
+              oppZone.classList.toggle("hot", overOpp);
+              const cl = rule ? getMatchingClue() : null;
+              if (cl) {
+                const overClue = hitTestRect(mev.clientX, mev.clientY, cl.getBoundingClientRect(), 8);
+                cl.classList.toggle("hot", overClue);
+              }
+            },
+            onDrop: function (uev) {
+              const overOpp = canCancel && hitTestRect(uev.clientX, uev.clientY, oppZone.getBoundingClientRect(), 14);
+              const cl = rule ? getMatchingClue() : null;
+              const overClue = !!(cl && hitTestRect(uev.clientX, uev.clientY, cl.getBoundingClientRect(), 8));
+              clearTransformHighlights();
+              if (overOpp && canCancel) {
+                const oppIdx = oppArr.indexOf(sh);
+                if (oppIdx >= 0) {
+                  panArr.splice(i, 1);
+                  oppArr.splice(oppIdx, 1);
+                  data.steps = (data.steps || 0) + 1;
+                  state.selectedTransform = null;
+                  pushHistory();
+                  SoundFX.scaleCancel();
+                  triggerAnim("transform_cancel");
+                  render();
+                }
+              } else if (overClue && rule) {
+                panArr.splice.apply(panArr, [i, 1].concat(rule));
+                data.steps = (data.steps || 0) + 1;
+                state.selectedTransform = null;
+                pushHistory();
+                SoundFX.scaleSwap();
+                triggerAnim("transform_swap", side, { start: i, count: rule.length });
+                render();
+              } else {
+                SoundFX.select();
+              }
+            },
+            onCancel: clearTransformHighlights,
+          });
+        }
+      });
+    }
+
+    drawPanItems(data.left_pan || [], 76, "left");
+    drawPanItems(data.right_pan || [], 324, "right");
+
+    const cap = el("text", {
+      x: 200, y: 208, "text-anchor": "middle", "font-size": 14, "font-weight": 800,
+      fill: facts.solved ? "var(--ok)" : "var(--text-muted)",
+    }, baseG);
+    cap.textContent = facts.solved
+      ? "🎁 GIFT = " + level.gift_weight + " CIRCLES!"
+      : "ALWAYS BALANCED — tap any shape to transform!";
+
+    wrap.appendChild(svg);
+
+    // At most 2 action buttons for the selected shape
+    const sel = state.selectedTransform;
+    if (sel && !facts.solved) {
+      const panArr = sel.side === "left" ? data.left_pan : data.right_pan;
+      const oppArr = sel.side === "left" ? data.right_pan : data.left_pan;
+      const shape = panArr[sel.index];
+      if (shape && shape !== "gift") {
+        const rule = E.getTransformRule(level, shape);
+        const canCancel = oppArr.indexOf(shape) >= 0;
+
+        const actRow = document.createElement("div");
+        actRow.className = "scale-palette";
+
+        const swapBtn = document.createElement("button");
+        swapBtn.className = "big-pill-btn swap-btn";
+        swapBtn.disabled = !rule || state.replayActive;
+        swapBtn.textContent = rule
+          ? "✨ Swap (" + shapeEmojiText(shape) + " → " + rule.map(shapeEmojiText).join("") + ")"
+          : "✨ Swap (smallest)";
+        swapBtn.addEventListener("click", function () {
+          if (!rule) return;
+          const startIdx = sel.index;
+          const sideKey = sel.side;
+          panArr.splice.apply(panArr, [sel.index, 1].concat(rule));
+          data.steps = (data.steps || 0) + 1;
+          state.selectedTransform = null;
+          pushHistory();
+          SoundFX.scaleSwap();
+          triggerAnim("transform_swap", sideKey, { start: startIdx, count: rule.length });
+          render();
+        });
+        actRow.appendChild(swapBtn);
+
+        const cancelBtn = document.createElement("button");
+        cancelBtn.className = "big-pill-btn cancel-btn";
+        cancelBtn.disabled = !canCancel || state.replayActive;
+        cancelBtn.textContent = canCancel
+          ? "✂️ Cancel Pair (" + shapeEmojiText(shape) + ")"
+          : "✂️ No twin on other side";
+        cancelBtn.addEventListener("click", function () {
+          const oppIdx = oppArr.indexOf(shape);
+          if (oppIdx < 0) return;
+          panArr.splice(sel.index, 1);
+          oppArr.splice(oppIdx, 1);
+          data.steps = (data.steps || 0) + 1;
+          state.selectedTransform = null;
+          pushHistory();
+          SoundFX.scaleCancel();
+          triggerAnim("transform_cancel");
+          render();
+        });
+        actRow.appendChild(cancelBtn);
+
+        wrap.appendChild(actRow);
+      }
+    }
+
+    return wrap;
+  }
+
+  function renderScaleFindHeavy(level, data, facts, anim) {
+    const wrap = document.createElement("div");
+    wrap.className = "scale-mode-wrap" + (anim && anim.type === "heavy_wrong" ? " bonk" : "");
+
+    const maxW = level.max_weighings || 1;
+    const used = data.weighings_used || 0;
+    const leftSet = new Set(data.left_balls || []);
+    const rightSet = new Set(data.right_balls || []);
+
+    const svg = el("svg", {
+      class: "board-svg",
+      viewBox: "0 0 400 170",
+      role: "img",
+      "aria-label": level.title,
+    });
+    el("polygon", { points: "200,72 174,148 226,148", fill: "var(--svg-stand)" }, svg);
+    el("rect", { x: 145, y: 148, width: 110, height: 10, rx: 5, fill: "var(--svg-base)" }, svg);
+
+    const angle = facts.tilt === "left" ? -11 : facts.tilt === "right" ? 11 : 0;
+    const beamAttrs = {
+      id: "scale-beam",
+      style: "transform-origin: 200px 72px; transform: rotate(" + angle + "deg);",
+    };
+    if (anim && anim.type === "scale_tilt" && anim.extra) {
+      beamAttrs.class = "beam-swing";
+      beamAttrs.style = "transform-origin: 200px 72px; --tilt-from: " + anim.extra.from + "deg; --tilt-to: " + anim.extra.to + "deg; transform: rotate(" + anim.extra.to + "deg);";
+    }
+    const beam = el("g", beamAttrs, svg);
+
+    el("line", {
+      x1: 68, y1: 72, x2: 332, y2: 72,
+      stroke: facts.solved ? "var(--ok)" : "var(--svg-beam)",
+      "stroke-width": 8, "stroke-linecap": "round",
+    }, beam);
+    el("circle", {
+      cx: 200, cy: 72, r: 9,
+      fill: facts.solved ? "var(--ok)" : "var(--accent)", stroke: "#fff", "stroke-width": 2,
+    }, beam);
+
+    el("line", { x1: 24, y1: 96, x2: 124, y2: 96, stroke: "var(--svg-beam)", "stroke-width": 6, "stroke-linecap": "round" }, beam);
+    el("line", { x1: 74, y1: 72, x2: 74, y2: 96, stroke: "var(--svg-rod)", "stroke-width": 3 }, beam);
+
+    el("line", { x1: 276, y1: 96, x2: 376, y2: 96, stroke: "var(--svg-beam)", "stroke-width": 6, "stroke-linecap": "round" }, beam);
+    el("line", { x1: 326, y1: 72, x2: 326, y2: 96, stroke: "var(--svg-rod)", "stroke-width": 3 }, beam);
+
+    const showHeavyIdle = !data.left_balls.length && !data.right_balls.length && !data.last_tilt && !facts.solved;
+    const leftPanDrop = el("rect", { x: 18, y: 18, width: 112, height: 86, rx: 14, class: "pan-drop-zone" + (showHeavyIdle ? " hint-idle" : ""), "data-pan": "left" }, svg);
+    const rightPanDrop = el("rect", { x: 270, y: 18, width: 112, height: 86, rx: 14, class: "pan-drop-zone" + (showHeavyIdle ? " hint-idle" : ""), "data-pan": "right" }, svg);
+    if (showHeavyIdle) {
+      const lLbl = el("text", { x: 74, y: 54, "text-anchor": "middle", "font-size": 11, "font-weight": 800, fill: "#4c6ef5", opacity: 0.72, "pointer-events": "none" }, svg);
+      lLbl.textContent = "Left";
+      const rLbl = el("text", { x: 326, y: 54, "text-anchor": "middle", "font-size": 11, "font-weight": 800, fill: "#4c6ef5", opacity: 0.72, "pointer-events": "none" }, svg);
+      rLbl.textContent = "Right";
+    }
+    const heavyDropZone = document.createElement("div");
+    heavyDropZone.className = "heavy-drop-zone";
+    heavyDropZone.textContent = "🏆 Drop the heavy ball here!";
+
+    function assignBallToPan(ballIdx, panSide) {
+      if (data.last_tilt || used >= maxW || facts.solved) return;
+      data.left_balls = data.left_balls.filter(function (x) { return x !== ballIdx; });
+      data.right_balls = data.right_balls.filter(function (x) { return x !== ballIdx; });
+      if (panSide === "left") data.left_balls.push(ballIdx);
+      else if (panSide === "right") data.right_balls.push(ballIdx);
+      state.selectedBall = null;
+      data.notice = "";
+      SoundFX.place();
+      render();
+    }
+
+    function submitHeavyGuess(g) {
+      if (facts.solved || g === null || g === undefined) return;
+      if (g === data.heavy_index) {
+        data.guess = g;
+        data.notice = "";
+        state.selectedBall = null;
+        render();
+      } else {
+        // Re-randomize heavy ball to prevent brute-force guessing!
+        let nextHeavy = Math.floor(Math.random() * level.ball_count);
+        if (level.ball_count > 1 && nextHeavy === g) nextHeavy = (nextHeavy + 1) % level.ball_count;
+        data.heavy_index = nextHeavy;
+        data.left_balls = [];
+        data.right_balls = [];
+        data.weighings_used = 0;
+        data.log = [];
+        data.last_tilt = null;
+        data.guess = null;
+        data.notice = "Not ball #" + (g + 1) + "! The heavy ball moved — try again!";
+        state.selectedBall = null;
+        SoundFX.scaleTiltWrong();
+        triggerAnim("heavy_wrong");
+        render();
+      }
+    }
+
+    function makeBallDraggable(elNode, ballIdx, onPanSide, panArrIdx) {
+      const canWeighDrag = !data.last_tilt && used < maxW && !facts.solved;
+      function clearZones() {
+        leftPanDrop.classList.remove("active", "hot");
+        rightPanDrop.classList.remove("active", "hot");
+        heavyDropZone.classList.remove("active", "hot");
+      }
+      attachDrag(elNode, {
+        disabled: facts.solved,
+        makeGhost: function () { return makeBallGhost(ballIdx); },
+        onTap: function () {
+          if (facts.solved) return;
+          if (onPanSide && !data.last_tilt) {
+            if (onPanSide === "left") data.left_balls.splice(panArrIdx, 1);
+            else data.right_balls.splice(panArrIdx, 1);
+            state.selectedBall = null;
+            SoundFX.remove();
+            render();
+            return;
+          }
+          state.selectedBall = (state.selectedBall === ballIdx) ? null : ballIdx;
+          SoundFX.select();
+          render();
+        },
+        onDragStart: function () {
+          SoundFX.select();
+          if (canWeighDrag) {
+            leftPanDrop.classList.add("active");
+            rightPanDrop.classList.add("active");
+          }
+          heavyDropZone.classList.add("active");
+        },
+        onDragMove: function (mev) {
+          if (canWeighDrag) {
+            leftPanDrop.classList.toggle("hot", hitTestRect(mev.clientX, mev.clientY, leftPanDrop.getBoundingClientRect(), 14));
+            rightPanDrop.classList.toggle("hot", hitTestRect(mev.clientX, mev.clientY, rightPanDrop.getBoundingClientRect(), 14));
+          }
+          heavyDropZone.classList.toggle("hot", hitTestRect(mev.clientX, mev.clientY, heavyDropZone.getBoundingClientRect(), 10));
+        },
+        onDrop: function (uev) {
+          const onHeavy = hitTestRect(uev.clientX, uev.clientY, heavyDropZone.getBoundingClientRect(), 10);
+          const onL = canWeighDrag && hitTestRect(uev.clientX, uev.clientY, leftPanDrop.getBoundingClientRect(), 14);
+          const onR = canWeighDrag && hitTestRect(uev.clientX, uev.clientY, rightPanDrop.getBoundingClientRect(), 14);
+          clearZones();
+          if (onHeavy) {
+            submitHeavyGuess(ballIdx);
+          } else if (onL) {
+            assignBallToPan(ballIdx, "left");
+          } else if (onR) {
+            assignBallToPan(ballIdx, "right");
+          } else if (onPanSide && canWeighDrag) {
+            if (onPanSide === "left") data.left_balls.splice(panArrIdx, 1);
+            else data.right_balls.splice(panArrIdx, 1);
+            state.selectedBall = null;
+            SoundFX.remove();
+            render();
+          }
+        },
+        onCancel: clearZones,
+      });
+    }
+
+    function drawBallsOnPan(arr, centerX, side) {
+      arr.forEach(function (ballIdx, i) {
+        const col = i % 3;
+        const row = Math.floor(i / 3);
+        const inRow = Math.min(3, arr.length - row * 3);
+        const px = centerX - ((inRow - 1) * 26) / 2 + col * 26;
+        const py = 80 - row * 24;
+        const isSel = state.selectedBall === ballIdx;
+        const g = el("g", { class: "hit draggable" }, beam);
+        el("circle", {
+          cx: px, cy: py, r: 12,
+          fill: isSel ? "#4c6ef5" : "#495057",
+          stroke: isSel ? "#ffd43b" : "#fff",
+          "stroke-width": isSel ? 2.8 : 2,
+        }, g);
+        const t = el("text", { x: px, y: py + 4, "text-anchor": "middle", "font-size": 11, "font-weight": 800, fill: "#fff" }, g);
+        t.textContent = String(ballIdx + 1);
+        makeBallDraggable(g, ballIdx, side, i);
+      });
+    }
+    drawBallsOnPan(data.left_balls || [], 74, "left");
+    drawBallsOnPan(data.right_balls || [], 326, "right");
+
+    const cap = el("text", { x: 200, y: 166, "text-anchor": "middle", "font-size": 13, "font-weight": 800, fill: facts.solved ? "var(--ok)" : "var(--text-muted)" }, svg);
+    if (facts.solved) cap.textContent = "BALL #" + (data.guess + 1) + " IS HEAVY!";
+    else if (data.last_tilt === "left") cap.textContent = "LEFT PAN IS HEAVIER!";
+    else if (data.last_tilt === "right") cap.textContent = "RIGHT PAN IS HEAVIER!";
+    else if (data.last_tilt === "balanced") cap.textContent = "BALANCED! Heavy ball is off the scale!";
+    else cap.textContent = "Drag balls onto both pans, then press Weigh!";
+
+    wrap.appendChild(svg);
+
+    if (data.notice && !facts.solved) {
+      const n = document.createElement("div");
+      n.className = "scale-notice warn notice-pop";
+      n.textContent = data.notice;
+      wrap.appendChild(n);
+    }
+
+    // Ball tray (draggable!)
+    const tray = document.createElement("div");
+    tray.className = "ball-tray";
+    for (let i = 0; i < level.ball_count; i++) {
+      const onLeft = leftSet.has(i);
+      const onRight = rightSet.has(i);
+      const isSel = state.selectedBall === i;
+      const isWon = facts.solved && data.guess === i;
+      const btn = document.createElement("button");
+      btn.className = "ball-btn" + (facts.solved ? "" : " draggable") + (isSel ? " selected" : "") + (isWon ? " won pop-spring" : "") + (onLeft ? " on-left" : "") + (onRight ? " on-right" : "");
+      btn.textContent = String(i + 1);
+      btn.disabled = facts.solved;
+      makeBallDraggable(btn, i, null, -1);
+      tray.appendChild(btn);
+    }
+    wrap.appendChild(tray);
+    if (!facts.solved) wrap.appendChild(heavyDropZone);
+
+    // Controls (tap fallback)
+    const ctrl = document.createElement("div");
+    ctrl.className = "scale-palette";
+    const canAssign = state.selectedBall !== null && !data.last_tilt && used < maxW && !facts.solved;
+
+    const leftBtn = document.createElement("button");
+    leftBtn.className = "big-pill-btn";
+    leftBtn.textContent = "← Left Pan";
+    leftBtn.disabled = !canAssign;
+    leftBtn.addEventListener("click", function () {
+      assignBallToPan(state.selectedBall, "left");
+    });
+    ctrl.appendChild(leftBtn);
+
+    const rightBtn = document.createElement("button");
+    rightBtn.className = "big-pill-btn";
+    rightBtn.textContent = "Right Pan →";
+    rightBtn.disabled = !canAssign;
+    rightBtn.addEventListener("click", function () {
+      assignBallToPan(state.selectedBall, "right");
+    });
+    ctrl.appendChild(rightBtn);
+
+    if (data.last_tilt && used < maxW && !facts.solved) {
+      const clrBtn = document.createElement("button");
+      clrBtn.className = "big-pill-btn";
+      clrBtn.textContent = "🧹 Clear Pans";
+      clrBtn.addEventListener("click", function () {
+        data.left_balls = [];
+        data.right_balls = [];
+        data.last_tilt = null;
+        SoundFX.reset();
+        render();
+      });
+      ctrl.appendChild(clrBtn);
+    } else {
+      const weighB = document.createElement("button");
+      weighB.className = "big-pill-btn weigh-btn";
+      weighB.textContent = "⚖️ Weigh! (" + (maxW - used) + " left)";
+      weighB.disabled = facts.solved || used >= maxW || !!data.last_tilt || !data.left_balls.length || !data.right_balls.length;
+      weighB.addEventListener("click", function () {
+        const after = E.analyze(level, data);
+        data.last_tilt = after.computed_tilt;
+        data.weighings_used = used + 1;
+        data.log.push({
+          left: data.left_balls.slice().sort(function (a, b) { return a - b; }),
+          right: data.right_balls.slice().sort(function (a, b) { return a - b; }),
+          tilt: after.computed_tilt,
+        });
+        data.notice = "";
+        SoundFX.scaleWeigh();
+        triggerAnim("scale_tilt", after.computed_tilt, { from: 0, to: after.computed_tilt === "left" ? -11 : after.computed_tilt === "right" ? 11 : 0 });
+        render();
+      });
+      ctrl.appendChild(weighB);
+    }
+
+    const pickBtn = document.createElement("button");
+    pickBtn.className = "big-pill-btn pick-heavy-btn";
+    pickBtn.textContent = state.selectedBall !== null ? "🏆 Pick #" + (state.selectedBall + 1) + " Heavy" : "🏆 Pick Heavy Ball";
+    pickBtn.disabled = facts.solved || state.selectedBall === null;
+    pickBtn.addEventListener("click", function () {
+      submitHeavyGuess(state.selectedBall);
+    });
+    ctrl.appendChild(pickBtn);
+
+    wrap.appendChild(ctrl);
+
+    // Persistent visual Weighing Log
+    if (data.log && data.log.length) {
+      const logBox = document.createElement("div");
+      logBox.className = "weigh-log";
+      const title = document.createElement("div");
+      title.className = "weigh-log-title";
+      title.textContent = "Weighing Log";
+      logBox.appendChild(title);
+      data.log.forEach(function (entry, idx) {
+        const row = document.createElement("div");
+        const isLatest = anim && anim.type === "scale_tilt" && idx === data.log.length - 1;
+        row.className = "weigh-log-row" + (isLatest ? " log-slide" : "");
+        const lTxt = "[" + entry.left.map(function (b) { return b + 1; }).join(", ") + "]";
+        const rTxt = "[" + entry.right.map(function (b) { return b + 1; }).join(", ") + "]";
+        const sym = entry.tilt === "left" ? "⬇ heavier · > ·" : entry.tilt === "right" ? "· < · heavier ⬇" : "= BALANCED =";
+        row.textContent = "#" + (idx + 1) + ":  " + lTxt + "  " + sym + "  " + rTxt;
+        logBox.appendChild(row);
+      });
+      wrap.appendChild(logBox);
+    }
+
+    return wrap;
+  }
+
+  function renderScales(level, data, facts, anim) {
+    const kind = level.kind || "locked_weigh";
+    if (kind === "order") return renderScaleOrder(level, data, facts, anim);
+    if (kind === "broken_scale") return renderScaleBroken(level, data, facts, anim);
+    if (kind === "transform") return renderScaleTransform(level, data, facts, anim);
+    if (kind === "find_heavy") return renderScaleFindHeavy(level, data, facts, anim);
+    return renderScaleLocked(level, data, facts, anim);
+  }
+
+  function placeSudokuSymbol(level, symIdx) {
+    if (!state.selectedSudokuCell || state.replayActive) return;
+    const r = state.selectedSudokuCell[0];
+    const c = state.selectedSudokuCell[1];
+    if (level.given[r][c] >= 0) return;
+    const cur = state.data.grid[r][c];
+    const nextVal = (symIdx === cur) ? -1 : symIdx;
+    state.data.grid[r][c] = nextVal;
+    pushHistory();
+    const after = E.analyze(level, state.data);
+    if (nextVal < 0) SoundFX.tileOff();
+    else if (after.conflicts && after.conflicts.indexOf(r + "," + c) >= 0) {
+      SoundFX.bonk();
+      triggerAnim("sudoku_conflict", r + "," + c);
+    } else {
+      SoundFX.tileOn();
+      triggerAnim("sudoku_pop", r + "," + c);
+    }
+    render();
+  }
+
+  function renderSudoku(level, data, facts, anim) {
+    const size = level.size;
+    const boxR = level.box_r;
+    const boxC = level.box_c;
+    const symbols = level.symbols || [];
+    const grid = data.grid || level.given;
+    const conflictSet = new Set(facts.conflicts || []);
+    const sel = state.selectedSudokuCell;
+    const selR = sel ? sel[0] : -1;
+    const selC = sel ? sel[1] : -1;
+    const selBR = sel ? Math.floor(selR / boxR) : -1;
+    const selBC = sel ? Math.floor(selC / boxC) : -1;
+
+    const wrap = document.createElement("div");
+    wrap.className = "sudoku-wrap";
+
+    const board = document.createElement("div");
+    board.className = "sudoku-grid su-size-" + size;
+    board.style.gridTemplateColumns = "repeat(" + size + ", auto)";
+
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        const val = grid[r][c];
+        const isGiven = level.given[r][c] >= 0;
+        const isSel = r === selR && c === selC;
+        const isPeer = !isSel && sel !== null && (
+          r === selR ||
+          c === selC ||
+          (Math.floor(r / boxR) === selBR && Math.floor(c / boxC) === selBC)
+        );
+        const isConflict = conflictSet.has(r + "," + c);
+
+        const cell = document.createElement("button");
+        const cls = ["su-cell"];
+        if (isGiven) cls.push("given");
+        if (isPeer) cls.push("peer");
+        if (isSel) cls.push("selected");
+        if (isConflict) cls.push("conflict");
+        if (facts.solved && !isGiven && !state.replayActive) cls.push("solved-cell");
+        if (anim && anim.type === "sudoku_pop" && anim.key === (r + "," + c)) cls.push("su-pop");
+        if (anim && anim.type === "sudoku_conflict" && anim.key === (r + "," + c)) cls.push("bonk");
+        if (facts.solved && !isGiven && !state.replayActive) cls.push("su-win-wave");
+        if (c === size - 1) cls.push("edge-right");
+        else if ((c + 1) % boxC === 0) cls.push("box-right");
+        if (r === size - 1) cls.push("edge-bottom");
+        else if ((r + 1) % boxR === 0) cls.push("box-bottom");
+
+        cell.className = cls.join(" ");
+        if (facts.solved && !isGiven && !state.replayActive) {
+          cell.style.animationDelay = ((r + c) * 22) + "ms";
+        }
+        cell.textContent = val >= 0 ? (symbols[val] || "") : "";
+        cell.disabled = state.replayActive;
+        cell.addEventListener("click", function () {
+          if (isGiven) {
+            SoundFX.click();
+            return;
+          }
+          state.selectedSudokuCell = isSel ? null : [r, c];
+          SoundFX.click();
+          render();
+        });
+        board.appendChild(cell);
+      }
+    }
+    wrap.appendChild(board);
+
+    const pal = document.createElement("div");
+    pal.className = "su-palette";
+    const canEdit = !state.replayActive && sel !== null && level.given[selR][selC] < 0;
+
+    symbols.forEach(function (sym, idx) {
+      const btn = document.createElement("button");
+      btn.className = "su-sym-btn";
+      btn.textContent = sym;
+      btn.disabled = !canEdit;
+      btn.addEventListener("click", function () {
+        placeSudokuSymbol(level, idx);
+      });
+      pal.appendChild(btn);
+    });
+
+    const clr = document.createElement("button");
+    clr.className = "su-sym-btn clear-btn";
+    clr.textContent = "⌫ Clear";
+    clr.disabled = !canEdit || (sel !== null && grid[selR][selC] < 0);
+    clr.addEventListener("click", function () {
+      placeSudokuSymbol(level, -1);
+    });
+    pal.appendChild(clr);
+
+    wrap.appendChild(pal);
+    return wrap;
+  }
+
+  function renderRobotSvg(level, visual) {
+    const cols = level.cols;
+    const rows = level.rows;
+    const cell = cols >= 6 ? 58 : cols >= 5 ? 68 : 80;
+    const pad = 20;
+    const svg = el("svg", {
+      class: "board-svg",
+      viewBox: "0 0 " + (cols * cell + pad * 2) + " " + (rows * cell + pad * 2),
+      role: "img",
+      "aria-label": level.title,
+    });
+
+    const rockSet = new Set((level.rocks || []).map(function (c) { return c[0] + "," + c[1]; }));
+    const starSet = new Set((level.stars || []).map(function (c) { return c[0] + "," + c[1]; }));
+    const litSet = new Set(visual ? visual.lit : []);
+
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const key = x + "," + y;
+        const isStar = starSet.has(key);
+        const isLit = litSet.has(key);
+        const isRock = rockSet.has(key);
+
+        el("rect", {
+          x: pad + x * cell + 3,
+          y: pad + y * cell + 3,
+          width: cell - 6,
+          height: cell - 6,
+          rx: cols >= 6 ? 11 : 14,
+          fill: isLit ? "var(--svg-robot-lit-bg)" : isStar ? "var(--svg-robot-star-bg)" : isRock ? "var(--svg-robot-rock-bg)" : "var(--svg-robot-tile)",
+          stroke: isLit ? "#fab005" : isStar ? "var(--svg-robot-star-stroke)" : "var(--border)",
+          "stroke-width": isLit ? 3 : 1.5,
+        }, svg);
+
+        const cx = pad + x * cell + cell / 2;
+        const cy = pad + y * cell + cell / 2;
+        const emSize = cols >= 6 ? 26 : 32;
+
+        if (isRock) {
+          const t = el("text", { x: cx, y: cy + emSize * 0.36, "text-anchor": "middle", "font-size": emSize }, svg);
+          t.textContent = "🪨";
+        } else if (isStar) {
+          const justLit = !!(visual && visual.justLitKey === key);
+          const starAttrs = { x: cx, y: cy + emSize * 0.36, "text-anchor": "middle", "font-size": emSize, opacity: isLit ? 1 : 0.48 };
+          if (justLit) starAttrs.class = "svg-star-pop";
+          const t = el("text", starAttrs, svg);
+          t.textContent = isLit ? "🌟" : "⭐";
+        }
+      }
+    }
+
+    const rx = visual ? visual.x : level.start.x;
+    const ry = visual ? visual.y : level.start.y;
+    const rdir = visual ? visual.dir : level.start.dir;
+    const rcx = pad + rx * cell + cell / 2;
+    const rcy = pad + ry * cell + cell / 2;
+    const rotDeg = rdir * 90;
+    const scaleR = cols >= 6 ? 0.78 : 1;
+
+    const gWrap = el("g", { class: visual && visual.bonk ? "bonk" : "" }, svg);
+    const rg = el("g", { transform: "translate(" + rcx + "," + rcy + ") rotate(" + rotDeg + ") scale(" + scaleR + ")" }, gWrap);
+    let innerClass = "";
+    if (visual && visual.lastEvent !== "bonk") {
+      if (visual.lastCmd === "F") innerClass = "robot-hop";
+      else if (visual.lastCmd === "L" || visual.lastCmd === "R") innerClass = "robot-turn";
+    }
+    const rInner = el("g", innerClass ? { class: innerClass } : {}, rg);
+
+    el("polygon", {
+      points: "0,-28 -10,-12 10,-12",
+      fill: "#4c6ef5", stroke: "#fff", "stroke-width": 2,
+    }, rInner);
+    el("circle", {
+      cx: 0, cy: 2, r: 19,
+      fill: level.bot_role === "clumsy" ? "#d6336c" : "#4c6ef5",
+      stroke: "#fff", "stroke-width": 2.5,
+    }, rInner);
+    el("circle", { cx: -6, cy: -3, r: 3.2, fill: "#fff" }, rInner);
+    el("circle", { cx: 6, cy: -3, r: 3.2, fill: "#fff" }, rInner);
+    el("circle", { cx: -6, cy: -4, r: 1.4, fill: "#27231e" }, rInner);
+    el("circle", { cx: 6, cy: -4, r: 1.4, fill: "#27231e" }, rInner);
+
+    return svg;
+  }
+
+  // -------------------------------------------------------------------
+  // Robot runner
+  // -------------------------------------------------------------------
+  function runRobot() {
+    if (state.robotRunning) return;
+    const level = E.getLevelById(state.levelId);
+    const prog = state.data.program || [];
+    const sim = E.simulateRobot(level, prog);
+
+    if (!sim.frames.length) {
+      SoundFX.bonk();
+      return;
+    }
+
+    state.robotRunning = true;
+    state.selectedCmdIdx = null;
+    state.robotVisual = {
+      x: level.start.x, y: level.start.y, dir: level.start.dir, lit: [], activeStep: -1, bonk: false,
+      lastEvent: null, lastCmd: null, justLitKey: null,
+    };
+    render();
+
+    let idx = 0;
+    state.robotTimer = setInterval(function () {
+      if (idx >= sim.frames.length) {
+        clearInterval(state.robotTimer);
+        state.robotTimer = null;
+        state.robotRunning = false;
+        if (sim.solved) {
+          maybeCelebrate(level, { solved: true });
+        }
+        render();
+        return;
+      }
+      const f = sim.frames[idx];
+      state.robotVisual = {
+        x: f.x, y: f.y, dir: f.dir, lit: f.lit, activeStep: idx, bonk: f.event === "bonk",
+        lastEvent: f.event, lastCmd: f.cmd, justLitKey: f.event === "lit" ? (f.x + "," + f.y) : null,
+      };
+      if (f.event === "lit") SoundFX.lit();
+      else if (f.event === "bonk" || f.event === "miss") SoundFX.bonk();
+      else if (f.cmd === "F") SoundFX.robotStep();
+      else if (f.cmd === "L" || f.cmd === "R") SoundFX.robotTurn();
+      else SoundFX.click();
+      idx++;
+      render();
+    }, 390);
+  }
+
+  // -------------------------------------------------------------------
+  // 5-second Move Replay
+  // -------------------------------------------------------------------
+  function startReplay() {
+    if (state.history.length <= 1 || state.replayActive) return;
+    stopTimers();
+    state.replayActive = true;
+    const saved = clone(state.data);
+    let idx = 0;
+    const stepMs = Math.max(250, Math.min(850, Math.floor(4200 / state.history.length)));
+    state.data = clone(state.history[0]);
+    render();
+    state.replayTimer = setInterval(function () {
+      idx++;
+      if (idx >= state.history.length) {
+        stopTimers();
+        state.data = saved;
+        render();
+        return;
+      }
+      state.data = clone(state.history[idx]);
+      render();
+    }, stepMs);
+  }
+
+  // -------------------------------------------------------------------
+  // Main render
+  // -------------------------------------------------------------------
+  function render() {
+    const root = document.getElementById("app");
+    const level = E.getLevelById(state.levelId);
+    if (!level) {
+      root.innerHTML = "<div style='padding:32px;text-align:center'>Missing level data (levels_data.js).</div>";
+      return;
+    }
+
+    const modLevels = E.getLevelsForModule(state.moduleId);
+    const modIdx = modLevels.findIndex(function (l) { return l.id === level.id; });
+    const doneInMod = modLevels.filter(function (l) { return doneSet.has(l.id); }).length;
+
+    const anim = state.anim;
+    state.anim = null;
+
+    const facts = E.analyze(level, state.data);
+
+    if (level.family !== "robot" && !state.replayActive) {
+      maybeCelebrate(level, facts);
+    }
+
+    root.innerHTML = "";
+
+    // 1. Topbar (module tabs + sound / speak / parent buttons)
+    const topbar = document.createElement("div");
+    topbar.className = "topbar";
+
+    const modTabs = document.createElement("div");
+    modTabs.className = "mod-tabs";
+    E.MODULES.forEach(function (m) {
+      const btn = document.createElement("button");
+      btn.className = "mod-tab" + (m.id === state.moduleId ? " active" : "");
+      btn.textContent = m.icon + " " + m.title;
+      btn.addEventListener("click", function () {
+        const list = E.getLevelsForModule(m.id);
+        SoundFX.nav();
+        // Resume at first unsolved level in module for effortless continuity
+        const nextUnsolved = list.find(function (l) { return !doneSet.has(l.id); });
+        loadLevel((nextUnsolved || list[0]).id, true);
+      });
+      modTabs.appendChild(btn);
+    });
+    topbar.appendChild(modTabs);
+
+    const utils = document.createElement("div");
+    utils.className = "util-icons";
+
+    const isDark = getTheme() === "dark";
+    const themeBtn = document.createElement("button");
+    themeBtn.className = "icon-btn";
+    themeBtn.title = isDark ? "Switch to light theme" : "Switch to dark theme";
+    themeBtn.textContent = isDark ? "☀️" : "🌙";
+    themeBtn.addEventListener("click", function () {
+      applyTheme(isDark ? "light" : "dark");
+      SoundFX.click();
+      render();
+    });
+
+    const soundBtn = document.createElement("button");
+    soundBtn.className = "icon-btn" + (SoundFX.enabled ? " on" : "");
+    soundBtn.title = SoundFX.enabled ? "Mute sound" : "Turn sound on";
+    soundBtn.textContent = SoundFX.enabled ? "🔊" : "🔇";
+    soundBtn.addEventListener("click", function () {
+      SoundFX.setEnabled(!SoundFX.enabled);
+      if (SoundFX.enabled) SoundFX.click();
+      render();
+    });
+
+    const speakBtn = document.createElement("button");
+    speakBtn.className = "icon-btn";
+    speakBtn.title = "Read aloud";
+    speakBtn.textContent = "🗣️";
+    speakBtn.addEventListener("click", function () {
+      speakEn(level.prompt_text);
+    });
+
+    const parentBtn = document.createElement("button");
+    parentBtn.className = "icon-btn" + (state.parentOpen ? " on" : "");
+    parentBtn.title = "Parent co-play guide";
+    parentBtn.textContent = "👨‍👧";
+    parentBtn.addEventListener("click", function () {
+      state.parentOpen = !state.parentOpen;
+      SoundFX.drawer();
+      if (state.parentOpen) triggerAnim("drawer_open", "parent");
+      render();
+    });
+
+    utils.appendChild(themeBtn);
+    utils.appendChild(soundBtn);
+    utils.appendChild(speakBtn);
+    utils.appendChild(parentBtn);
+    topbar.appendChild(utils);
+    root.appendChild(topbar);
+
+    // 2. Compact 50-level Navigator bar
+    const navRow = document.createElement("div");
+    navRow.className = "nav-row";
+
+    const navCtrl = document.createElement("div");
+    navCtrl.className = "nav-controls";
+
+    const prevId = neighborLevelId(level, -1);
+    const prevBtn = document.createElement("button");
+    prevBtn.className = "nav-arrow";
+    prevBtn.textContent = "◀";
+    prevBtn.disabled = !prevId;
+    prevBtn.title = "Previous level";
+    prevBtn.addEventListener("click", function () {
+      if (prevId) { SoundFX.nav(); loadLevel(prevId); }
+    });
+
+    const mapBtn = document.createElement("button");
+    mapBtn.className = "nav-pill" + (state.mapOpen ? " open" : "");
+    mapBtn.textContent = "Level " + (modIdx + 1) + " / " + modLevels.length + " · " + "★".repeat(level.difficulty) + (state.mapOpen ? " ▲" : " ▼");
+    mapBtn.title = "Open level map";
+    mapBtn.addEventListener("click", function () {
+      state.mapOpen = !state.mapOpen;
+      SoundFX.drawer();
+      if (state.mapOpen) triggerAnim("drawer_open", "map");
+      render();
+    });
+
+    const nextIdTop = neighborLevelId(level, 1);
+    const nextBtnTop = document.createElement("button");
+    nextBtnTop.className = "nav-arrow";
+    nextBtnTop.textContent = "▶";
+    nextBtnTop.disabled = !nextIdTop;
+    nextBtnTop.title = "Next level";
+    nextBtnTop.addEventListener("click", function () {
+      if (nextIdTop) { SoundFX.nav(); loadLevel(nextIdTop); }
+    });
+
+    navCtrl.appendChild(prevBtn);
+    navCtrl.appendChild(mapBtn);
+    navCtrl.appendChild(nextBtnTop);
+    navRow.appendChild(navCtrl);
+
+    const progBadge = document.createElement("div");
+    progBadge.className = "progress-badge";
+    progBadge.textContent = "✓ " + doneInMod + " / " + modLevels.length;
+    navRow.appendChild(progBadge);
+    root.appendChild(navRow);
+
+    // 2b. Collapsible 5-tier Level Map
+    const mapCard = document.createElement("div");
+    mapCard.className = "level-map" + (anim && anim.type === "drawer_open" && anim.key === "map" ? " drawer-enter" : "");
+    mapCard.hidden = !state.mapOpen;
+    [1, 2, 3, 4, 5].forEach(function (tier) {
+      const tierLevels = modLevels.filter(function (l) { return l.difficulty === tier; });
+      if (!tierLevels.length) return;
+      const tRow = document.createElement("div");
+      tRow.className = "tier-row";
+      const tLbl = document.createElement("div");
+      tLbl.className = "tier-label";
+      tLbl.textContent = "★".repeat(tier) + "  " + TIER_NAMES[tier];
+      tRow.appendChild(tLbl);
+
+      const grid = document.createElement("div");
+      grid.className = "tier-grid";
+      tierLevels.forEach(function (l) {
+        const tile = document.createElement("button");
+        const isDone = doneSet.has(l.id);
+        tile.className = "map-tile" + (l.id === level.id ? " active" : isDone ? " done" : "");
+        tile.textContent = isDone && l.id !== level.id ? "✓" + l.short_title : l.short_title;
+        tile.title = l.title;
+        tile.addEventListener("click", function () {
+          SoundFX.nav();
+          loadLevel(l.id, true);
+        });
+        grid.appendChild(tile);
+      });
+      tRow.appendChild(grid);
+      mapCard.appendChild(tRow);
+    });
+    root.appendChild(mapCard);
+
+    // 3. Collapsible Parent Co-Play card
+    const pCard = document.createElement("div");
+    pCard.className = "parent-card" + (anim && anim.type === "drawer_open" && anim.key === "parent" ? " drawer-enter" : "");
+    pCard.hidden = !state.parentOpen;
+    const pH = document.createElement("h3");
+    pH.textContent = "👨‍👧 For Parents: " + level.parent_why;
+    pCard.appendChild(pH);
+    const pUl = document.createElement("ul");
+    (level.parent_questions || []).forEach(function (q) {
+      const li = document.createElement("li");
+      li.textContent = "\"" + q + "\"";
+      pUl.appendChild(li);
+    });
+    pCard.appendChild(pUl);
+    const pTip = document.createElement("div");
+    pTip.className = "parent-tip";
+    pTip.textContent = "💡 " + level.parent_tip;
+    pCard.appendChild(pTip);
+    root.appendChild(pCard);
+
+    // 4. Prompt bubble
+    const isClumsy = level.bot_role === "clumsy";
+    const isLevelEnter = !!(anim && anim.type === "level_enter");
+    const prompt = document.createElement("div");
+    prompt.className = "prompt-card" + (isClumsy ? " clumsy" : "") + (isLevelEnter ? " level-enter" : "");
+    const av = document.createElement("div");
+    av.className = "prompt-avatar" + (isLevelEnter ? (isClumsy ? " avatar-wiggle" : " avatar-bounce") : "");
+    av.textContent = isClumsy ? "🤪" : "🦉";
+    const pBody = document.createElement("div");
+    pBody.className = "prompt-body";
+
+    const pTitle = document.createElement("div");
+    pTitle.className = "prompt-title";
+    const tSpan = document.createElement("span");
+    tSpan.textContent = level.title;
+    const dPill = document.createElement("span");
+    dPill.className = "diff-pill";
+    dPill.textContent = "★".repeat(level.difficulty);
+    pTitle.appendChild(tSpan);
+    pTitle.appendChild(dPill);
+
+    const pText = document.createElement("p");
+    pText.className = "prompt-text";
+    pText.textContent = level.prompt_text;
+    pBody.appendChild(pTitle);
+    pBody.appendChild(pText);
+
+    prompt.appendChild(av);
+    prompt.appendChild(pBody);
+    root.appendChild(prompt);
+
+    // 5. Main interactive SVG board
+    const showSolved = level.family === "robot"
+      ? (facts.solved && !state.robotRunning && state.lastSolvedLevelId === level.id)
+      : (facts.solved && !state.replayActive);
+
+    const bCard = document.createElement("div");
+    bCard.className = "board-card" + (showSolved ? " solved" : "") + (isLevelEnter ? " level-enter" : "");
+
+    const wrap = document.createElement("div");
+    wrap.className = "svg-wrap";
+
+    let contentEl;
+    if (level.family === "matchsticks") contentEl = renderMatchsticks(level, state.data, facts, anim);
+    else if (level.family === "symmetry") contentEl = renderSymmetry(level, state.data, facts, anim);
+    else if (level.family === "scales") contentEl = renderScales(level, state.data, facts, anim);
+    else if (level.family === "sudoku") contentEl = renderSudoku(level, state.data, facts, anim);
+    else if (level.family === "robot") contentEl = renderRobotSvg(level, state.robotVisual);
+
+    if (contentEl) wrap.appendChild(contentEl);
+    bCard.appendChild(wrap);
+
+    // Helper line
+    const helper = document.createElement("div");
+    helper.className = "helper-line";
+    if (state.replayActive) helper.textContent = "⏱ Replaying your moves…";
+    else if (level.family === "matchsticks") {
+      if (level.mode === "remove") helper.textContent = "Drag a stick off the board (or tap it) to remove it.";
+      else if (level.mode === "move_or_remove") {
+        helper.textContent = state.selectedStick
+          ? "Tap a dotted slot to move it there, or tap the same stick again to remove it."
+          : "Drag a stick to a dotted slot or trash pill (or tap to pick it up).";
+      } else {
+        helper.textContent = state.selectedStick
+          ? "Now tap any empty dotted slot to place the stick."
+          : "Drag a stick straight to a dotted slot (or tap to move it).";
+      }
+    } else if (level.family === "symmetry") {
+      const axes = level.axes || ["v"];
+      if (axes.length === 1 && axes[0] === "d") helper.textContent = "Tap the lower-left squares to mirror the blue pattern across the diagonal!";
+      else if (axes.length === 2) helper.textContent = "The top-left blue corner is locked — reflect it into the other 3 corners!";
+      else if (axes[0] === "h") helper.textContent = "Tap the bottom squares to mirror the top pattern in the water!";
+      else helper.textContent = "Tap the right-side squares to match the mirror image!";
+    } else if (level.family === "scales") {
+      const kind = level.kind || "locked_weigh";
+      if (kind === "order") helper.textContent = "Drag shapes into the slots from lightest to heaviest (drag to swap or take back).";
+      else if (kind === "broken_scale") helper.textContent = "Compare all 3 scales against the green check-mark rules — tap the ONE that lies!";
+      else if (kind === "exact_slots") helper.textContent = "Drag " + level.slot_limit + " shapes onto the right pan slots for a different balanced mix!";
+      else if (kind === "transform") helper.textContent = state.selectedTransform ? "Choose Swap or Cancel Pair below (or drag onto a twin / rule box)!" : "Drag a shape onto its twin to cancel, or up onto a rule box to swap!";
+      else if (kind === "find_heavy") helper.textContent = state.selectedBall !== null ? "Send ball #" + (state.selectedBall + 1) + " to a pan, or drop it on the trophy!" : "Drag balls onto the pans to weigh, or drop the heavy ball on the trophy!";
+      else helper.textContent = "Drag weight packs (1, 2, or 3) onto the right pan, then press Weigh!";
+    } else if (level.family === "sudoku") {
+      helper.textContent = state.selectedSudokuCell
+        ? "Now tap a symbol below (or press a key on a laptop) to fill the highlighted box."
+        : "Tap any white square, then choose a symbol from the row below!";
+    } else if (level.family === "robot") {
+      helper.textContent = state.selectedCmdIdx !== null
+        ? "Tap any command below to replace that block (or tap × to remove it)."
+        : "Build your steps and press Run! Tap a block in the tray to swap or remove it.";
+    }
+    bCard.appendChild(helper);
+
+    // Robot tray
+    if (level.family === "robot") {
+      const rPanel = document.createElement("div");
+      rPanel.className = "robot-panel";
+
+      const tray = document.createElement("div");
+      tray.className = "prog-tray";
+      const prog = state.data.program || [];
+      const iconMap = { F: "⬆️", L: "↩️", R: "↪️", LIT: "💡" };
+
+      if (!prog.length) {
+        const em = document.createElement("span");
+        em.className = "prog-empty";
+        em.textContent = "Tap command buttons below to plan the route…";
+        tray.appendChild(em);
+      } else {
+        prog.forEach(function (cmd, idx) {
+          const chip = document.createElement("button");
+          const isActive = state.robotVisual && state.robotVisual.activeStep === idx;
+          const isSel = state.selectedCmdIdx === idx;
+          const justAdded = !!(anim && anim.type === "cmd_add" && anim.key === String(idx));
+          chip.className = "cmd-chip" + (isActive ? " active-step" : "") + (justAdded ? " chip-pop" : "");
+          if (isSel) chip.style.borderColor = "#4c6ef5";
+          chip.innerHTML = "<span class='cmd-idx'>" + (idx + 1) + "</span>" + (iconMap[cmd] || cmd);
+          chip.disabled = state.robotRunning;
+          chip.addEventListener("click", function () {
+            state.selectedCmdIdx = (state.selectedCmdIdx === idx) ? null : idx;
+            SoundFX.select();
+            render();
+          });
+          tray.appendChild(chip);
+        });
+      }
+      rPanel.appendChild(tray);
+
+      const pad = document.createElement("div");
+      pad.className = "cmd-pad";
+      [
+        { code: "F", label: "⬆️ Step" },
+        { code: "L", label: "↩️ Left" },
+        { code: "R", label: "↪️ Right" },
+        { code: "LIT", label: "💡 Light" },
+      ].forEach(function (item) {
+        const cb = document.createElement("button");
+        cb.className = "cmd-add";
+        cb.textContent = item.label;
+        cb.disabled = state.robotRunning || (state.selectedCmdIdx === null && prog.length >= level.max_cmds);
+        cb.addEventListener("click", function () {
+          let targetIdx;
+          if (state.selectedCmdIdx !== null) {
+            targetIdx = state.selectedCmdIdx;
+            state.data.program[state.selectedCmdIdx] = item.code;
+            state.selectedCmdIdx = null;
+          } else {
+            targetIdx = state.data.program.length;
+            state.data.program.push(item.code);
+          }
+          state.robotVisual = null;
+          pushHistory();
+          SoundFX.place();
+          triggerAnim("cmd_add", String(targetIdx));
+          render();
+        });
+        pad.appendChild(cb);
+      });
+
+      if (state.selectedCmdIdx !== null) {
+        const delB = document.createElement("button");
+        delB.className = "cmd-add";
+        delB.textContent = "× Delete";
+        delB.addEventListener("click", function () {
+          state.data.program.splice(state.selectedCmdIdx, 1);
+          state.selectedCmdIdx = null;
+          state.robotVisual = null;
+          pushHistory();
+          SoundFX.remove();
+          render();
+        });
+        pad.appendChild(delB);
+      }
+
+      const runBtn = document.createElement("button");
+      runBtn.className = "cmd-add run";
+      runBtn.textContent = state.robotRunning ? "⏳ Running…" : "▶ Run";
+      runBtn.disabled = state.robotRunning || !prog.length;
+      runBtn.addEventListener("click", runRobot);
+      pad.appendChild(runBtn);
+
+      rPanel.appendChild(pad);
+      bCard.appendChild(rPanel);
+    }
+
+    // Solved banner
+    if (showSolved) {
+      const sb = document.createElement("div");
+      sb.className = "solved-banner";
+      const sTxt = document.createElement("span");
+      sTxt.textContent = "🎉 " + facts.reason;
+      sb.appendChild(sTxt);
+
+      const nId = neighborLevelId(level, 1);
+      if (nId) {
+        const nBtn = document.createElement("button");
+        nBtn.className = "next-btn next-pulse";
+        nBtn.textContent = "Next →";
+        nBtn.addEventListener("click", function () {
+          SoundFX.nav();
+          loadLevel(nId);
+        });
+        sb.appendChild(nBtn);
+      }
+      bCard.appendChild(sb);
+    }
+
+    // Bottom status chips + controls
+    const botBar = document.createElement("div");
+    botBar.className = "bottom-bar";
+
+    const chips = document.createElement("div");
+    chips.className = "chips";
+    (facts.checks || []).forEach(function (ch) {
+      const sp = document.createElement("span");
+      sp.className = "chip " + (ch.ok ? "ok" : "warn");
+      sp.textContent = (ch.ok ? "✓ " : "• ") + ch.label;
+      chips.appendChild(sp);
+    });
+    botBar.appendChild(chips);
+
+    const actions = document.createElement("div");
+    actions.className = "action-row";
+
+    const undoBtn = document.createElement("button");
+    undoBtn.className = "ctrl-btn";
+    undoBtn.textContent = "↩";
+    undoBtn.title = "Undo";
+    undoBtn.disabled = state.history.length <= 1 || state.replayActive || state.robotRunning;
+    undoBtn.addEventListener("click", function () {
+      stopTimers();
+      state.history.pop();
+      state.data = clone(state.history[state.history.length - 1]);
+      state.selectedStick = null;
+      state.selectedCmdIdx = null;
+      state.selectedSudokuCell = null;
+      state.selectedTransform = null;
+      state.selectedBall = null;
+      state.robotVisual = null;
+      SoundFX.undo();
+      render();
+    });
+    actions.appendChild(undoBtn);
+
+    if (level.family !== "robot" && !(level.family === "scales" && (level.kind === "find_heavy" || level.kind === "locked_weigh" || level.kind === "exact_slots"))) {
+      const repBtn = document.createElement("button");
+      repBtn.className = "ctrl-btn";
+      repBtn.textContent = "▶ Replay";
+      repBtn.title = "Replay your moves";
+      repBtn.disabled = state.history.length <= 1 || state.replayActive;
+      repBtn.addEventListener("click", startReplay);
+      actions.appendChild(repBtn);
+    }
+
+    const resBtn = document.createElement("button");
+    resBtn.className = "ctrl-btn";
+    resBtn.textContent = "↺";
+    resBtn.title = "Reset level";
+    resBtn.disabled = state.replayActive;
+    resBtn.addEventListener("click", function () {
+      SoundFX.reset();
+      loadLevel(level.id);
+    });
+    actions.appendChild(resBtn);
+
+    botBar.appendChild(actions);
+    bCard.appendChild(botBar);
+    root.appendChild(bCard);
+  }
+
+  // Optional laptop keyboard input for Sudoku levels
+  window.addEventListener("keydown", function (ev) {
+    const level = E.getLevelById(state.levelId);
+    if (!level || level.family !== "sudoku" || !state.selectedSudokuCell || state.replayActive) return;
+    if (ev.key === "Backspace" || ev.key === "Delete") {
+      ev.preventDefault();
+      placeSudokuSymbol(level, -1);
+      return;
+    }
+    const upper = ev.key.toUpperCase();
+    const idx = (level.symbols || []).indexOf(upper);
+    if (idx >= 0) {
+      ev.preventDefault();
+      placeSudokuSymbol(level, idx);
+      return;
+    }
+    if (/^[1-9]$/.test(ev.key)) {
+      const nIdx = parseInt(ev.key, 10) - 1;
+      if (nIdx >= 0 && nIdx < level.size) {
+        ev.preventDefault();
+        placeSudokuSymbol(level, nIdx);
+      }
+    }
+  });
+
+  // Boot at first unsolved level (default m01)
+  const initialList = E.getLevelsForModule("matchsticks");
+  const firstUnsolved = initialList.find(function (l) { return !doneSet.has(l.id); });
+  loadLevel((firstUnsolved || initialList[0]).id);
+})();

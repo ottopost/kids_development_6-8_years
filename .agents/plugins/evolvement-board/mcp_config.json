@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "evolvement-board": {
+      "command": "python3",
+      "args": [
+        "-u",
+        "${PLUGIN_ROOT}/server/mcp_server.py",
+        "--state-file",
+        "${PLUGIN_DATA}/state.json"
+      ]
+    }
+  }
+}
