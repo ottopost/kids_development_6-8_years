@@ -21,7 +21,7 @@
   const ENDLESS_BONUS = 40;
 
   const LOGIC_MODULES = ["matchsticks", "symmetry", "scales", "sudoku", "robot"];
-  const TRIAL_MODULES = new Set(["reading_en", "reading_ru"]);
+  const TRIAL_MODULES = new Set();
 
   function isTrialModule(modId) {
     return TRIAL_MODULES.has(modId);
@@ -33,8 +33,6 @@
     scales: { icon: "⚖️", name: "Scales", name_ru: "Весы" },
     sudoku: { icon: "🧩", name: "Sudoku", name_ru: "Судоку" },
     robot: { icon: "🤖", name: "Lightbot", name_ru: "Робот" },
-    reading_en: { icon: "🔤", name: "Reading EN", name_ru: "Чтение EN" },
-    reading_ru: { icon: "📖", name: "Reading RU", name_ru: "Чтение RU" },
   };
 
   const MONTH_NAMES = [

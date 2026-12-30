@@ -238,8 +238,33 @@
   };
 
   // -------------------------------------------------------------------
-  // Dual-language VoiceBox: Local Neural TTS (/api/tts) with graceful fallback
+  // VoiceBox: Static pre-rendered Kokoro-82M MP3s + optional local TTS fallback
   // -------------------------------------------------------------------
+  function normalizeSpeechText(text) {
+    if (!text) return "";
+    return String(text)
+      .replace(/[\u2019\u2018]/g, "'")
+      .replace(/[\u201c\u201d]/g, '"')
+      .replace(/…/g, "...")
+      .replace(/[\u{1F1E0}-\u{1F1FF}\u{1F300}-\u{1F5FF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u2600-\u27BF\u2300-\u23FF\u2B00-\u2BFF\uFE0E\uFE0F\u200D\u20E3]+/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function lookupStaticAudio(text, voice) {
+    const manifest = window.AUDIO_MANIFEST;
+    if (!manifest || typeof manifest !== "object") return null;
+    const norm = normalizeSpeechText(text);
+    if (!norm) return null;
+    const role = voice || "owl";
+    return manifest[role + "|" + norm] || manifest["owl|" + norm] || null;
+  }
+
+  function hasStaticAudioManifest() {
+    const manifest = window.AUDIO_MANIFEST;
+    return !!(manifest && typeof manifest === "object" && Object.keys(manifest).length > 0);
+  }
+
   const VoiceBox = {
     status: { available: false, engines: { en: null, ru: null } },
     audio: null,
@@ -248,6 +273,8 @@
     init: function () {
       if (this.checkDone) return;
       this.checkDone = true;
+      // Static pre-rendered MP3s already cover EN voiceover — skip /api/tts/status to avoid 404 on static/Workers hosting
+      if (hasStaticAudioManifest()) return;
       if (typeof fetch !== "function" || location.protocol === "file:") return;
       fetch("/api/tts/status", { cache: "no-store" })
         .then(function (r) { return r.ok ? r.json() : null; })
@@ -261,6 +288,7 @@
     },
     isNeuralReady: function (lang) {
       const l = lang || "en";
+      if (l === "en" && hasStaticAudioManifest()) return true;
       return !!(this.status && this.status.engines && this.status.engines[l]);
     },
     stop: function () {
@@ -303,10 +331,14 @@
       const elRef = o.el || null;
       this.stop();
 
-      if (this.isNeuralReady(lang) && typeof Audio !== "undefined") {
-        const params = new URLSearchParams({ lang: lang, voice: voice, text: text });
-        if (o.speed) params.set("speed", String(o.speed));
-        const audio = new Audio("/api/tts?" + params.toString());
+      const staticUrl = lang === "en" ? lookupStaticAudio(text, voice) : null;
+      const localUrl = (!staticUrl && this.status && this.status.engines && this.status.engines[lang])
+        ? ("/api/tts?" + new URLSearchParams({ lang: lang, voice: voice, text: text }).toString())
+        : null;
+      const audioUrl = staticUrl || localUrl;
+
+      if (audioUrl && typeof Audio !== "undefined") {
+        const audio = new Audio(audioUrl);
         this.audio = audio;
         if (elRef) {
           this.activeEl = elRef;
@@ -346,10 +378,21 @@
     if (Array.isArray(saved)) doneSet = new Set(saved);
   } catch (_) {}
 
+  const LA = window.LogicAuth;
+  let suppressCloudSync = false;
+
+  function notifyCloudSync() {
+    if (suppressCloudSync) return;
+    if (LA && LA.isSignedIn && LA.isSignedIn()) {
+      LA.scheduleSync(exportProgressSnapshot());
+    }
+  }
+
   function saveDone() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(doneSet)));
     } catch (_) {}
+    notifyCloudSync();
   }
 
   const PG = window.PuzzleGen;
@@ -399,6 +442,7 @@
     try {
       localStorage.setItem(SOLVED_LOG_KEY, JSON.stringify(solvedLog.slice(0, MAX_LOG_ENTRIES)));
     } catch (_) {}
+    notifyCloudSync();
   }
 
   let solvedLog = loadSolvedLog();
@@ -428,6 +472,80 @@
 
   function persistRewards() {
     if (RW && RW.saveRewards) RW.saveRewards(rewards);
+    notifyCloudSync();
+  }
+
+  function exportProgressSnapshot() {
+    return {
+      v: 1,
+      doneIds: Array.from(doneSet),
+      solvedLog: solvedLog.slice(0, MAX_LOG_ENTRIES),
+      rewards: clone(rewards),
+      prefs: {
+        theme: getTheme(),
+        sound: !!SoundFX.enabled,
+      },
+    };
+  }
+
+  function applyProgressSnapshot(snap) {
+    if (!snap || typeof snap !== "object") return;
+    suppressCloudSync = true;
+    try {
+      doneSet = new Set(Array.isArray(snap.doneIds) ? snap.doneIds : []);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(doneSet)));
+      solvedLog = Array.isArray(snap.solvedLog) ? snap.solvedLog.slice(0, MAX_LOG_ENTRIES) : [];
+      localStorage.setItem(SOLVED_LOG_KEY, JSON.stringify(solvedLog));
+      if (snap.rewards && typeof snap.rewards === "object") {
+        rewards = Object.assign(
+          RW && RW.loadRewards ? RW.loadRewards({ solvedLog: [] }) : {},
+          clone(snap.rewards),
+        );
+        if (RW && RW.saveRewards) RW.saveRewards(rewards);
+      }
+      if (snap.prefs && typeof snap.prefs === "object") {
+        if (snap.prefs.theme === "light" || snap.prefs.theme === "dark") applyTheme(snap.prefs.theme);
+        if (typeof snap.prefs.sound === "boolean") SoundFX.setEnabled(snap.prefs.sound);
+      }
+    } catch (_) {}
+    finally {
+      suppressCloudSync = false;
+    }
+    render();
+  }
+
+  function resetGuestProgress() {
+    suppressCloudSync = true;
+    try {
+      doneSet = new Set();
+      solvedLog = [];
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(SOLVED_LOG_KEY);
+      localStorage.removeItem(SESSION_KEY);
+      if (RW && RW.STORAGE_KEY) localStorage.removeItem(RW.STORAGE_KEY);
+      rewards = RW && RW.loadRewards
+        ? RW.loadRewards({ legacyTotalStars: 0, legacySegmentCounts: {}, solvedLog: [] })
+        : {
+            totalStars: 0,
+            dailyStars: {},
+            claimedMilestones: [],
+            unlockedAchievements: {},
+            unseenAchCount: 0,
+            segmentCounts: {},
+            segmentDate: todayISO(),
+            noResetStreak: 0,
+            bestNoResetStreak: 0,
+            clumsyFixes: 0,
+            solvedSudoku9x9: false,
+            maxTier: 0,
+            moduleCounts: {},
+            totalSolved: 0,
+          };
+    } catch (_) {}
+    finally {
+      suppressCloudSync = false;
+    }
+    render();
   }
 
   function ensureFreshSegmentDate() {
@@ -459,12 +577,8 @@
     render();
   }
 
-  function isReadingModule(modId) {
-    return modId === "reading_en" || modId === "reading_ru";
-  }
-
   function awardStars(level) {
-    if (!level || isReadingModule(level.module) || isReadingModule(level.family)) {
+    if (!level) {
       return { earned: 0, events: [] };
     }
     if (state.replayingFromLog) return { earned: 0, events: [] };
@@ -531,13 +645,11 @@
     history: [],
     parentOpen: false,
     mapOpen: false,
-    vaultOpen: false,
     selectedStick: null,
     selectedCmdIdx: null,
     selectedSudokuCell: null,
     selectedTransform: null,
     selectedBall: null,
-    selectedReadingItem: null,
     weighTimer: null,
     confettiTimer: null,
     activeDrag: null,
@@ -831,7 +943,7 @@
     state.replayingFromLog = false;
     state.lastEarnedStars = 0;
     state.moduleId = lvl.module;
-    if (!isReadingModule(lvl.module)) state.lastLogicModuleId = lvl.module;
+    state.lastLogicModuleId = lvl.module;
     state.levelId = lvl.id;
     state.data = E.createInitialData(lvl);
     state.history = [clone(state.data)];
@@ -842,7 +954,6 @@
     state.selectedSudokuCell = null;
     state.selectedTransform = null;
     state.selectedBall = null;
-    state.selectedReadingItem = null;
     state.robotVisual = null;
     state.lastSolvedLevelId = null;
     triggerAnim("level_enter");
@@ -876,7 +987,7 @@
     const lvl = PG.generate(moduleId, genOpts);
     if (!lvl) return;
     state.moduleId = moduleId;
-    if (!isReadingModule(moduleId)) state.lastLogicModuleId = moduleId;
+    state.lastLogicModuleId = moduleId;
     state.customLevel = lvl;
     state.replayingFromLog = false;
     state.lastEarnedStars = 0;
@@ -890,7 +1001,6 @@
     state.selectedSudokuCell = null;
     state.selectedTransform = null;
     state.selectedBall = null;
-    state.selectedReadingItem = null;
     state.robotVisual = null;
     state.lastSolvedLevelId = null;
     SoundFX.nav();
@@ -925,7 +1035,6 @@
     state.selectedSudokuCell = null;
     state.selectedTransform = null;
     state.selectedBall = null;
-    state.selectedReadingItem = null;
     state.robotVisual = null;
     state.lastSolvedLevelId = null;
     SoundFX.nav();
@@ -3481,15 +3590,6 @@
     return card;
   }
 
-  function openReadingModule(modId) {
-    if (!isReadingModule(modId)) return;
-    const list = E.getLevelsForModule(modId);
-    if (!list.length) return;
-    SoundFX.nav();
-    const nextUnsolved = list.find(function (l) { return !doneSet.has(l.id); });
-    loadLevel((nextUnsolved || list[0]).id, true);
-  }
-
   function render() {
     const root = document.getElementById("app");
     const level = getActiveLevel();
@@ -3499,11 +3599,6 @@
     }
 
     const isProcMod = !!(PG && PG.isProceduralModule(state.moduleId));
-    const isReading = level.family === "reading_en" || level.family === "reading_ru";
-    const levelLang = level.lang || "en";
-    const RUI = window.ReadingUI;
-    const chrome = (RUI && RUI.getLocalizedChrome) ? RUI.getLocalizedChrome(levelLang) : null;
-    const activeTierNames = (chrome && chrome.tierNames) ? chrome.tierNames : TIER_NAMES;
     const modLevels = E.getLevelsForModule(state.moduleId);
     const modIdx = modLevels.findIndex(function (l) { return l.id === level.id; });
     const doneInMod = modLevels.filter(function (l) { return doneSet.has(l.id); }).length;
@@ -3511,8 +3606,7 @@
     const anim = state.anim;
     state.anim = null;
 
-    const rawFacts = E.analyze(level, state.data);
-    const facts = (isReading && RUI && RUI.localizeFacts) ? RUI.localizeFacts(level, state.data, rawFacts) : rawFacts;
+    const facts = E.analyze(level, state.data);
 
     if (level.family !== "robot" && !state.replayActive) {
       maybeCelebrate(level, facts);
@@ -3526,9 +3620,7 @@
 
     const modTabs = document.createElement("div");
     modTabs.className = "mod-tabs";
-    E.MODULES.filter(function (m) {
-      return !isReadingModule(m.id);
-    }).forEach(function (m) {
+    E.MODULES.forEach(function (m) {
       const btn = document.createElement("button");
       btn.className = "mod-tab" + (m.id === state.moduleId ? " active" : "");
       btn.textContent = m.icon + " " + m.title;
@@ -3574,7 +3666,7 @@
     const achBtn = document.createElement("button");
     achBtn.type = "button";
     achBtn.className = "icon-btn ach-btn" + (state.achOpen ? " on" : "") + (unseenAch > 0 ? " has-badge" : "");
-    achBtn.title = levelLang === "ru" ? "Доска достижений" : "Achievements Board";
+    achBtn.title = "Achievements Board";
     achBtn.textContent = "🏆";
     if (unseenAch > 0) {
       const dot = document.createElement("span");
@@ -3619,18 +3711,18 @@
     });
 
     const speakBtn = document.createElement("button");
-    const hdReady = VoiceBox.isNeuralReady(levelLang);
+    const hdReady = VoiceBox.isNeuralReady("en");
     speakBtn.className = "icon-btn" + (hdReady ? " hd-voice" : "");
-    speakBtn.title = (chrome ? chrome.speakTitle : "Read aloud") + (hdReady ? " (HD Neural)" : "");
+    speakBtn.title = "Read aloud" + (hdReady ? " (HD Neural)" : "");
     speakBtn.textContent = "🗣️";
     speakBtn.addEventListener("click", function () {
       const voiceRole = level.bot_role === "clumsy" ? "clumsy" : "owl";
-      speakText(level.prompt_text, levelLang, voiceRole, speakBtn);
+      speakText(level.prompt_text, "en", voiceRole, speakBtn);
     });
 
     const parentBtn = document.createElement("button");
     parentBtn.className = "icon-btn" + (state.parentOpen ? " on" : "");
-    parentBtn.title = chrome ? chrome.parentTitle.replace(": ", "") : "Parent co-play guide";
+    parentBtn.title = "Parent co-play guide";
     parentBtn.textContent = "👨‍👧";
     parentBtn.addEventListener("click", function () {
       state.parentOpen = !state.parentOpen;
@@ -3642,20 +3734,63 @@
     utils.appendChild(themeBtn);
     utils.appendChild(soundBtn);
     utils.appendChild(speakBtn);
-    if (isReading) {
-      const vaultBtn = document.createElement("button");
-      vaultBtn.className = "icon-btn" + (state.vaultOpen ? " on" : "");
-      vaultBtn.title = chrome ? chrome.vaultTitle : "Word Discovery Vault";
-      vaultBtn.textContent = "📚";
-      vaultBtn.addEventListener("click", function () {
-        state.vaultOpen = !state.vaultOpen;
-        SoundFX.drawer();
-        if (state.vaultOpen) triggerAnim("drawer_open", "vault");
-        render();
-      });
-      utils.appendChild(vaultBtn);
-    }
     utils.appendChild(parentBtn);
+
+    if (LA && LA.isAvailable && LA.isAvailable()) {
+      const authWrap = document.createElement("div");
+      authWrap.className = "auth-controls";
+      const curUser = LA.getUser();
+      if (curUser) {
+        const syncSt = LA.getSyncStatus ? LA.getSyncStatus() : "idle";
+        const userPill = document.createElement("span");
+        userPill.className = "auth-user-pill";
+        userPill.title = syncSt === "saving"
+          ? "Saving progress…"
+          : (syncSt === "saved" ? "Progress synced" : (syncSt === "error" ? "Sync error (saved locally)" : "Signed in as " + curUser.username));
+        const dot = document.createElement("span");
+        dot.className = "auth-sync-dot " + syncSt;
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "auth-user-name";
+        nameSpan.textContent = "👤 " + curUser.username;
+        userPill.appendChild(nameSpan);
+        userPill.appendChild(dot);
+
+        const outBtn = document.createElement("button");
+        outBtn.type = "button";
+        outBtn.className = "auth-btn";
+        outBtn.textContent = "Sign out";
+        outBtn.addEventListener("click", function () {
+          SoundFX.click();
+          LA.signOut();
+        });
+
+        authWrap.appendChild(userPill);
+        authWrap.appendChild(outBtn);
+      } else {
+        const inBtn = document.createElement("button");
+        inBtn.type = "button";
+        inBtn.className = "auth-btn";
+        inBtn.textContent = "Sign in";
+        inBtn.addEventListener("click", function () {
+          SoundFX.click();
+          LA.openModal("signin");
+        });
+
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = "auth-btn auth-btn-primary";
+        upBtn.textContent = "Sign up";
+        upBtn.addEventListener("click", function () {
+          SoundFX.click();
+          LA.openModal("signup");
+        });
+
+        authWrap.appendChild(inBtn);
+        authWrap.appendChild(upBtn);
+      }
+      utils.appendChild(authWrap);
+    }
+
     topbar.appendChild(utils);
     root.appendChild(topbar);
 
@@ -3666,49 +3801,10 @@
 
     // 1c. Collapsible Achievements Board Drawer
     if (state.achOpen) {
-      root.appendChild(renderAchievementsDrawer(anim, levelLang));
+      root.appendChild(renderAchievementsDrawer(anim, "en"));
     }
 
-    // 1d. Separate Reading Trial Banner (only when inside Reading EN / RU)
-    if (isReading) {
-      const tBanner = document.createElement("div");
-      tBanner.className = "trial-banner";
-
-      const tText = document.createElement("div");
-      tText.className = "trial-banner-text";
-      tText.textContent = levelLang === "ru"
-        ? "🧪 Чтение (пробный режим) · без звёзд"
-        : "🧪 Reading Trial · No stars";
-      tBanner.appendChild(tText);
-
-      const tActions = document.createElement("div");
-      tActions.className = "trial-banner-actions";
-
-      ["reading_en", "reading_ru"].forEach(function (rId) {
-        const pill = document.createElement("button");
-        pill.type = "button";
-        pill.className = "trial-pill" + (state.moduleId === rId ? " active" : "");
-        pill.textContent = rId === "reading_ru" ? "📖 Чтение RU" : "🔤 Reading EN";
-        pill.addEventListener("click", function () {
-          if (state.moduleId !== rId) openReadingModule(rId);
-        });
-        tActions.appendChild(pill);
-      });
-
-      const backBtn = document.createElement("button");
-      backBtn.type = "button";
-      backBtn.className = "trial-back-btn";
-      backBtn.textContent = levelLang === "ru" ? "← К логике" : "← Logic";
-      backBtn.addEventListener("click", function () {
-        startProcedural(state.lastLogicModuleId || "matchsticks");
-      });
-      tActions.appendChild(backBtn);
-
-      tBanner.appendChild(tActions);
-      root.appendChild(tBanner);
-    }
-
-    // 2. Navigator bar (Endless Log bar for Logic vs 50-level Map for Reading)
+    // 2. Navigator bar (Endless Log bar for Logic modules)
     const navRow = document.createElement("div");
     navRow.className = "nav-row";
 
@@ -3756,7 +3852,7 @@
 
       const mapBtn = document.createElement("button");
       mapBtn.className = "nav-pill" + (state.mapOpen ? " open" : "");
-      mapBtn.textContent = (chrome ? chrome.levelLabel : "Level") + " " + (modIdx + 1) + " / " + modLevels.length + " · " + "★".repeat(level.difficulty) + (state.mapOpen ? " ▲" : " ▼");
+      mapBtn.textContent = "Level " + (modIdx + 1) + " / " + modLevels.length + " · " + "★".repeat(level.difficulty) + (state.mapOpen ? " ▲" : " ▼");
       mapBtn.title = "Open level map";
       mapBtn.addEventListener("click", function () {
         state.mapOpen = !state.mapOpen;
@@ -3788,17 +3884,10 @@
       progBadge.textContent = "✓ " + doneInMod + " / " + modLevels.length;
       navBadges.appendChild(progBadge);
 
-      if (isReading) {
-        const trialTag = document.createElement("span");
-        trialTag.className = "trial-tag";
-        trialTag.textContent = levelLang === "ru" ? "🧪 Пробный · без ⭐" : "🧪 Trial · No ⭐";
-        navBadges.appendChild(trialTag);
-      }
-
       navRow.appendChild(navBadges);
       root.appendChild(navRow);
 
-      // 2b. Collapsible 5-tier Level Map (Reading modules)
+      // 2b. Collapsible 5-tier Level Map
       const mapCard = document.createElement("div");
       mapCard.className = "level-map" + (anim && anim.type === "drawer_open" && anim.key === "map" ? " drawer-enter" : "");
       mapCard.hidden = !state.mapOpen;
@@ -3809,7 +3898,7 @@
         tRow.className = "tier-row";
         const tLbl = document.createElement("div");
         tLbl.className = "tier-label";
-        tLbl.textContent = "★".repeat(tier) + "  " + activeTierNames[tier];
+        tLbl.textContent = "★".repeat(tier) + "  " + TIER_NAMES[tier];
         tRow.appendChild(tLbl);
 
         const grid = document.createElement("div");
@@ -3832,21 +3921,12 @@
       root.appendChild(mapCard);
     }
 
-    // 2c. Collapsible Word Discovery Vault (Reading modules)
-    if (isReading && state.vaultOpen && RUI && RUI.renderVaultDrawer) {
-      const vCard = RUI.renderVaultDrawer(modLevels, doneSet, levelLang, {
-        speak: function (t, o) { VoiceBox.speak(t, o); },
-      });
-      if (anim && anim.type === "drawer_open" && anim.key === "vault") vCard.classList.add("drawer-enter");
-      root.appendChild(vCard);
-    }
-
     // 3. Collapsible Parent Co-Play card
     const pCard = document.createElement("div");
     pCard.className = "parent-card" + (anim && anim.type === "drawer_open" && anim.key === "parent" ? " drawer-enter" : "");
     pCard.hidden = !state.parentOpen;
     const pH = document.createElement("h3");
-    pH.textContent = (chrome ? chrome.parentTitle : "👨‍👧 For Parents: ") + level.parent_why;
+    pH.textContent = "👨‍👧 For Parents: " + level.parent_why;
     pCard.appendChild(pH);
     const pUl = document.createElement("ul");
     (level.parent_questions || []).forEach(function (q) {
@@ -3913,24 +3993,6 @@
     else if (level.family === "scales") contentEl = renderScales(level, state.data, facts, anim);
     else if (level.family === "sudoku") contentEl = renderSudoku(level, state.data, facts, anim);
     else if (level.family === "robot") contentEl = renderRobotSvg(level, state.robotVisual);
-    else if (isReading && RUI && RUI.renderBoard) {
-      contentEl = RUI.renderBoard(level, state.data, facts, {
-        speak: function (t, o) { VoiceBox.speak(t, o); },
-        attachDrag: attachDrag,
-        hitTestRect: hitTestRect,
-        getSelectedItem: function () { return state.selectedReadingItem; },
-        setSelectedItem: function (id) { state.selectedReadingItem = id; },
-        commit: function (sfxType) {
-          pushHistory();
-          if (sfxType === "ok") SoundFX.place();
-          else if (sfxType === "try") SoundFX.bonk();
-          else if (sfxType === "remove") SoundFX.remove();
-          else if (sfxType === "select") SoundFX.select();
-          else SoundFX.click();
-          render();
-        },
-      });
-    }
 
     if (contentEl) wrap.appendChild(contentEl);
     bCard.appendChild(wrap);
@@ -3972,8 +4034,6 @@
       helper.textContent = state.selectedCmdIdx !== null
         ? "Tap any command below to replace that block (or tap × to remove it)."
         : "Build your steps and press Run! Tap a block in the tray to swap or remove it.";
-    } else if (isReading && RUI && RUI.getHelperText) {
-      helper.textContent = RUI.getHelperText(level, state.selectedReadingItem);
     }
     bCard.appendChild(helper);
 
@@ -4084,11 +4144,6 @@
         ePill.className = "earned-pill";
         ePill.textContent = "+" + state.lastEarnedStars + " ⭐";
         sLeft.appendChild(ePill);
-      } else if (isReading) {
-        const tPill = document.createElement("span");
-        tPill.className = "earned-pill trial";
-        tPill.textContent = levelLang === "ru" ? "🧪 Пробный · без ⭐" : "🧪 Trial · No ⭐";
-        sLeft.appendChild(tPill);
       } else if (state.replayingFromLog) {
         const rPill = document.createElement("span");
         rPill.className = "earned-pill replay";
@@ -4125,7 +4180,7 @@
         if (nId) {
           const nBtn = document.createElement("button");
           nBtn.className = "next-btn next-pulse";
-          nBtn.textContent = chrome ? chrome.next : "Next →";
+          nBtn.textContent = "Next →";
           nBtn.addEventListener("click", function () {
             SoundFX.nav();
             loadLevel(nId);
@@ -4174,7 +4229,7 @@
     });
     actions.appendChild(undoBtn);
 
-    if (level.family !== "robot" && !isReading && !(level.family === "scales" && (level.kind === "find_heavy" || level.kind === "locked_weigh" || level.kind === "exact_slots"))) {
+    if (level.family !== "robot" && !(level.family === "scales" && (level.kind === "find_heavy" || level.kind === "locked_weigh" || level.kind === "exact_slots"))) {
       const repBtn = document.createElement("button");
       repBtn.className = "ctrl-btn";
       repBtn.textContent = "▶ Replay";
@@ -4191,7 +4246,7 @@
     resBtn.disabled = state.replayActive;
     resBtn.addEventListener("click", function () {
       SoundFX.reset();
-      if (!showSolved && !state.replayingFromLog && !isReading) {
+      if (!showSolved && !state.replayingFromLog) {
         rewards.noResetStreak = 0;
         persistRewards();
       }
@@ -4213,32 +4268,6 @@
     botBar.appendChild(actions);
     bCard.appendChild(botBar);
     root.appendChild(bCard);
-
-    // 6. Quiet Reading Trial Dock (separated from core Logic tabs, no stars)
-    const trialDock = document.createElement("div");
-    trialDock.className = "trial-dock";
-
-    const tdLabel = document.createElement("span");
-    tdLabel.className = "trial-dock-label";
-    tdLabel.textContent = "🧪 Reading Trial · No stars";
-    trialDock.appendChild(tdLabel);
-
-    const tdBtns = document.createElement("div");
-    tdBtns.className = "trial-dock-btns";
-    ["reading_en", "reading_ru"].forEach(function (rId) {
-      const rList = E.getLevelsForModule(rId);
-      const rDone = rList.filter(function (l) { return doneSet.has(l.id); }).length;
-      const rBtn = document.createElement("button");
-      rBtn.type = "button";
-      rBtn.className = "trial-pill" + (state.moduleId === rId ? " active" : "");
-      rBtn.textContent = (rId === "reading_ru" ? "📖 Чтение RU" : "🔤 Reading EN") + " · " + rDone + "/" + rList.length;
-      rBtn.addEventListener("click", function () {
-        openReadingModule(rId);
-      });
-      tdBtns.appendChild(rBtn);
-    });
-    trialDock.appendChild(tdBtns);
-    root.appendChild(trialDock);
   }
 
   // Optional laptop keyboard input for Sudoku levels
@@ -4266,8 +4295,16 @@
     }
   });
 
-  // Boot directly into an endless procedural Matchsticks puzzle and check neural TTS
+  // Boot directly into an endless procedural Matchsticks puzzle, check audio & optional accounts
   VoiceBox.init();
+  if (LA && LA.init) {
+    LA.init({
+      getSnapshot: exportProgressSnapshot,
+      applySnapshot: applyProgressSnapshot,
+      onSignedOut: resetGuestProgress,
+      onStateChange: function () { render(); },
+    });
+  }
   if (PG && PG.isProceduralModule("matchsticks")) {
     startProcedural("matchsticks");
   } else {

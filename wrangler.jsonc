@@ -1,0 +1,31 @@
+{
+  "$schema": "https://unpkg.com/wrangler@latest/config-schema.json",
+  "name": "kids-logic-lab",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-30",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "assets": {
+    "directory": "./home_app",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "kids-logic-lab-db",
+      "database_id": "e7a8551f-f56b-461f-a266-16516d57ea94",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAHJNTzqy9nTcQk3A",
+    "TURNSTILE_HOSTNAMES": "kids-logic-lab.ottopost.workers.dev"
+  }
+}

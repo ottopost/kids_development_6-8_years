@@ -14,6 +14,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile Python sources
-        run: python3 -m py_compile build_levels.py play_home.py
+        run: python3 -m py_compile build_levels.py build_audio.py play_home.py tts_server.py setup_tts.py setup_https.py
       - name: Run unit tests & 250-level verification
         run: python3 -m unittest discover -s tests -v

@@ -1,4 +1,4 @@
-"""Automated verification for Logic & Reading Lab (350 verified levels + TTS)."""
+"""Automated verification for Logic Lab (250 verified logic levels + static audio + Worker/D1)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import http.client
 import http.server
 import json
 import re
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -22,7 +23,6 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import build_levels  # noqa: E402
-import build_reading_levels  # noqa: E402
 import play_home  # noqa: E402
 import setup_https  # noqa: E402
 import tts_server  # noqa: E402
@@ -103,17 +103,20 @@ class TestHomeApp(unittest.TestCase):
             "index.html",
             "style.css",
             "levels_data.js",
-            "illustrations.js",
+            "audio_manifest.js",
             "engine.js",
             "generators.js",
             "rewards.js",
-            "reading_ui.js",
+            "auth.js",
             "app.js",
         ]
         self.assertFalse((HOME_APP / "igroteka_single.html").exists(), "Stale Russian bundle should be removed")
         self.assertFalse((HOME_APP / "logic_lab_single.html").exists(), "Standalone bundle should be removed")
+        self.assertFalse((HOME_APP / "reading_ui.js").exists(), "Reading UI should be removed")
+        self.assertFalse((HOME_APP / "illustrations.js").exists(), "Reading illustrations should be removed")
+        self.assertFalse((ROOT / "build_reading_levels.py").exists(), "Reading builder should be removed")
 
-        strict_no_cyrillic = {"index.html", "style.css", "illustrations.js", "engine.js", "generators.js"}
+        strict_no_cyrillic = {"index.html", "style.css", "audio_manifest.js", "engine.js", "generators.js", "auth.js"}
         for name in required:
             p = HOME_APP / name
             self.assertTrue(p.is_file(), f"Missing {p}")
@@ -128,39 +131,45 @@ class TestHomeApp(unittest.TestCase):
             self.assertNotIn("grid_rooms", text, f"Stale grid_rooms in {name}")
             self.assertNotIn("renderRooms", text, f"Stale renderRooms in {name}")
 
-            # Zero external URLs (allow SVG XML namespace)
+            # Zero external URLs (allow SVG XML namespace + Turnstile script in auth.js)
             sanitized = text.replace("http://www.w3.org/2000/svg", "")
+            if name == "auth.js":
+                sanitized = sanitized.replace("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit", "")
             urls = re.findall(r"https?://[A-Za-z0-9._:-]+", sanitized)
             self.assertEqual(urls, [], f"Unexpected external URLs in {name}: {urls}")
 
-        # Verify zero Cyrillic inside English modules (logic + reading_en)
+        # Verify zero Cyrillic inside all 5 logic modules
         data = _load_levels_data()
-        for mod in ("matchsticks", "symmetry", "scales", "sudoku", "robot", "reading_en"):
+        for mod in ("matchsticks", "symmetry", "scales", "sudoku", "robot"):
             dump = json.dumps(data[mod], ensure_ascii=False)
             cyr = re.findall(r"[А-Яа-яЁё]+", dump)
-            self.assertEqual(cyr, [], f"Unexpected Cyrillic in English module {mod}: {cyr[:5]}")
+            self.assertEqual(cyr, [], f"Unexpected Cyrillic in module {mod}: {cyr[:5]}")
 
         html = (HOME_APP / "index.html").read_text(encoding="utf-8")
         self.assertNotIn('type="module"', html)
         self.assertIn('lang="en"', html)
         self.assertLess(html.index("levels_data.js"), html.index("engine.js"))
+        self.assertLess(html.index("audio_manifest.js"), html.index("app.js"))
         self.assertLess(html.index("engine.js"), html.index("generators.js"))
         self.assertLess(html.index("generators.js"), html.index("rewards.js"))
-        self.assertLess(html.index("rewards.js"), html.index("app.js"))
-        self.assertLess(html.index("illustrations.js"), html.index("reading_ui.js"))
-        self.assertLess(html.index("reading_ui.js"), html.index("app.js"))
+        self.assertLess(html.index("rewards.js"), html.index("auth.js"))
+        self.assertLess(html.index("auth.js"), html.index("app.js"))
 
     def test_js_syntax_balance(self) -> None:
-        for name in ("levels_data.js", "illustrations.js", "engine.js", "generators.js", "rewards.js", "reading_ui.js", "app.js"):
+        for name in ("levels_data.js", "audio_manifest.js", "engine.js", "generators.js", "rewards.js", "auth.js", "app.js"):
             src = (HOME_APP / name).read_text(encoding="utf-8")
             ok, msg = _check_balanced_js(src)
             self.assertTrue(ok, f"{name}: {msg}")
 
-    def test_all_350_levels_verified_and_illustrations_complete(self) -> None:
+        worker_src = (ROOT / "src" / "worker.js").read_text(encoding="utf-8")
+        ok, msg = _check_balanced_js(worker_src)
+        self.assertTrue(ok, f"src/worker.js: {msg}")
+
+    def test_all_250_logic_levels_verified(self) -> None:
         data = _load_levels_data()
         self.assertEqual(
             sorted(data.keys()),
-            ["matchsticks", "reading_en", "reading_ru", "robot", "scales", "sudoku", "symmetry"],
+            ["matchsticks", "robot", "scales", "sudoku", "symmetry"],
         )
 
         for mod, lvls in data.items():
@@ -169,34 +178,9 @@ class TestHomeApp(unittest.TestCase):
             self.assertEqual(diffs, sorted(diffs), f"{mod} difficulty not non-decreasing")
             self.assertEqual(set(diffs), {1, 2, 3, 4, 5}, f"{mod} missing tiers")
 
-        # Full mathematical + art-registry proof of all 350 levels
+        # Full mathematical proof of all 250 logic levels
         ok, errors = build_levels.verify_all_levels(data)
         self.assertTrue(ok, "\n".join(errors[:20]))
-
-        # Extra reading artwork registry check
-        art_keys, scene_keys = build_reading_levels.parse_illustrations_registry()
-        self.assertGreaterEqual(len(art_keys), 75)
-        self.assertEqual(scene_keys, {"cottage", "meadow", "night_lake", "pond", "room", "tabletop"})
-
-        # Check reading mechanics coverage
-        en_kinds = {l["kind"] for l in data["reading_en"]}
-        self.assertEqual(
-            en_kinds,
-            {"en_sound_blend", "en_magic_e", "en_pattern_build", "en_heart_words", "en_clumsy_fix", "en_read_do"},
-        )
-        ru_kinds = {l["kind"] for l in data["reading_ru"]}
-        self.assertEqual(
-            ru_kinds,
-            {
-                "ru_letter_hunt",
-                "ru_syllable_build",
-                "ru_word_match",
-                "ru_word_chain",
-                "ru_clumsy_fix",
-                "ru_stress_hunt",
-                "ru_read_do",
-            },
-        )
 
         # Matchsticks bugfix: Clumsy Bot's Window must be 1-tap remove mode
         cb = [l for l in data["matchsticks"] if l["title"] == "Fix Clumsy Bot's Window"]
@@ -239,11 +223,107 @@ class TestHomeApp(unittest.TestCase):
         for token in ("MILESTONE_LADDER", "ACHIEVEMENTS", "isTrialModule", "robot_coder", "getNextMilestone", "claimMilestones", "renderCalendar", "renderStarsCalendarDrawer", "renderAchievementsBoard", "showCelebrationQueue"):
             self.assertIn(token, rewards_js, f"Missing {token} in rewards.js")
         app_js = (HOME_APP / "app.js").read_text(encoding="utf-8")
-        for token in ("VoiceBox", "/api/tts/status", "ReadingUI", "startProcedural", "gen-bar", "logic_lab_session_v1", "logic_lab_solved_log_v1", "star-pill", "log-drawer", "window.Rewards", "ach-btn", "renderAchievementsDrawer", "isReadingModule", "trial-dock", "trial-banner"):
+        for token in ("VoiceBox", "AUDIO_MANIFEST", "LogicAuth", "startProcedural", "gen-bar", "logic_lab_session_v1", "logic_lab_solved_log_v1", "star-pill", "log-drawer", "window.Rewards", "ach-btn", "renderAchievementsDrawer", "auth-controls"):
             self.assertIn(token, app_js, f"Missing {token} in app.js")
         style_css = (HOME_APP / "style.css").read_text(encoding="utf-8")
-        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer", ".cal-grid", ".ms-card", ".ach-board", ".reward-overlay", "@keyframes medalFlip", "@keyframes raySpin", ".trial-dock", ".trial-banner"):
+        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer", ".cal-grid", ".ms-card", ".ach-board", ".reward-overlay", "@keyframes medalFlip", "@keyframes raySpin", ".auth-controls", ".auth-modal"):
             self.assertIn(token, style_css, f"Missing {token} in style.css")
+
+    def test_static_audio_manifest_complete(self) -> None:
+        raw = (HOME_APP / "audio_manifest.js").read_text(encoding="utf-8")
+        m = re.search(r"window\.AUDIO_MANIFEST\s*=\s*(\{.*\})\s*;", raw, re.DOTALL)
+        self.assertIsNotNone(m, "window.AUDIO_MANIFEST assignment not found")
+        manifest = json.loads(m.group(1))
+        self.assertGreaterEqual(len(manifest), 150)
+
+        for key, rel in manifest.items():
+            self.assertTrue(rel.startswith("audio/") and rel.endswith(".mp3"), f"Unexpected path: {rel}")
+            mp3_path = HOME_APP / rel
+            self.assertTrue(mp3_path.is_file(), f"Missing audio file {mp3_path} for {key}")
+            self.assertGreater(mp3_path.stat().st_size, 500, f"Suspiciously small MP3: {mp3_path}")
+
+        # Every logic level prompt_text must be present
+        data = _load_levels_data()
+        for mod, lvls in data.items():
+            for lvl in lvls:
+                voice = "clumsy" if lvl.get("bot_role") == "clumsy" else "owl"
+                txt = tts_server.strip_emojis(lvl.get("prompt_text", ""))
+                k = f"{voice}|{txt}"
+                self.assertIn(k, manifest, f"Missing audio for {mod}/{lvl['id']}: {k}")
+
+        # Every achievement speak_en must be present
+        rewards_src = (HOME_APP / "rewards.js").read_text(encoding="utf-8")
+        speak_lines = re.findall(r'speak_en:\s*"(Achievement unlocked![^"]+)"', rewards_src)
+        self.assertEqual(len(speak_lines), 18)
+        for line in speak_lines:
+            k = f"owl|{tts_server.strip_emojis(line)}"
+            self.assertIn(k, manifest, f"Missing achievement audio: {k}")
+
+        # Fixed milestone celebration lines must be present
+        for target, bonus in ((10, 3), (25, 5), (50, 8), (100, 12), (175, 15), (250, 20), (350, 25), (500, 35)):
+            k = f"owl|Milestone reached! {target} stars! You earned a bonus of {bonus} extra stars!"
+            self.assertIn(k, manifest, f"Missing milestone audio: {k}")
+
+    def test_worker_and_d1_schema_valid(self) -> None:
+        schema_path = ROOT / "migrations" / "0001_init.sql"
+        self.assertTrue(schema_path.is_file())
+        sql = schema_path.read_text(encoding="utf-8")
+
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.executescript(sql)
+            conn.execute(
+                "INSERT INTO users (id, username, username_lower, password_hash, password_salt, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                ("u1", "FoxKid", "foxkid", "hash", "salt", 1000),
+            )
+            conn.execute(
+                "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                ("th1", "u1", 1000, 2000),
+            )
+            conn.execute(
+                "INSERT INTO progress (user_id, payload, updated_at, version) VALUES (?, ?, ?, ?)",
+                ("u1", '{"v":1,"doneIds":[],"solvedLog":[],"rewards":{},"prefs":{"theme":"dark","sound":true}}', 1000, 1),
+            )
+            conn.execute(
+                "INSERT INTO rate_limits (bucket_key, count, window_start, blocked_until) VALUES (?, ?, ?, ?)",
+                ("signup:ip:abc", 1, 1000, 0),
+            )
+            conn.execute(
+                "INSERT INTO daily_counters (day_key, count) VALUES (?, ?)",
+                ("signup:2026-12-30", 1),
+            )
+            # Cascade delete check
+            conn.execute("DELETE FROM users WHERE id = 'u1'")
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM progress").fetchone()[0], 0)
+        finally:
+            conn.close()
+
+        worker_src = (ROOT / "src" / "worker.js").read_text(encoding="utf-8")
+        for token in (
+            "PBKDF2",
+            "challenges.cloudflare.com/turnstile/v0/siteverify",
+            "HttpOnly",
+            "SameSite=Lax",
+            "rate_limits",
+            "daily_counters",
+            "verifySameOrigin",
+            "/api/config",
+            "/api/auth/me",
+            "/api/auth/signup",
+            "/api/auth/signin",
+            "/api/auth/signout",
+            "/api/progress",
+        ):
+            self.assertIn(token, worker_src, f"Missing {token} in src/worker.js")
+
+        wrangler = json.loads((ROOT / "wrangler.jsonc").read_text(encoding="utf-8"))
+        self.assertTrue(wrangler["observability"]["enabled"])
+        self.assertTrue(wrangler["observability"]["traces"]["enabled"])
+        self.assertEqual(wrangler["assets"]["directory"], "./home_app")
+        self.assertIn("/api/*", wrangler["assets"]["run_worker_first"])
 
     def test_tts_server_helpers(self) -> None:
         self.assertEqual(tts_server.strip_emojis("🦉 Hello! 🎉  world"), "Hello! world")
@@ -437,14 +517,14 @@ class TestHomeApp(unittest.TestCase):
         try:
             for path in (
                 "/",
-                "/style.css?v=12",
-                "/levels_data.js?v=12",
-                "/illustrations.js?v=12",
-                "/engine.js?v=12",
-                "/generators.js?v=12",
-                "/rewards.js?v=12",
-                "/reading_ui.js?v=12",
-                "/app.js?v=12",
+                "/style.css?v=13",
+                "/levels_data.js?v=13",
+                "/audio_manifest.js?v=13",
+                "/engine.js?v=13",
+                "/generators.js?v=13",
+                "/rewards.js?v=13",
+                "/auth.js?v=13",
+                "/app.js?v=13",
             ):
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
