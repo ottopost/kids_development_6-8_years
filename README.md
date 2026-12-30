@@ -6,7 +6,10 @@ Built with pure Python stdlib + Vanilla HTML/CSS/JS — **zero ads, zero account
 ## Highlights
 
 - **Endless procedural logic puzzles** generated & mathematically verified on the fly across **all 5 logic modules** (`Matchsticks`, `Mirrors`, `Scales`, `Sudoku`, `Lightbot`) — play as many fresh puzzles as you want at any difficulty tier (`★`–`★★★★★`)
-- **Research-backed Session Star Goal** (`⭐ X / 15` in the top corner) with whole-star diminishing returns per `(module, tier)` segment (floor `+1⭐`) to gently encourage topic variety and comfortable challenge — plus a persistent **Solved Log (`📜`)** to revisit any solved puzzle
+- **Total Stars, Milestone Ladder & Daily Star Calendar** (`⭐ N → target` in the top corner) — no rigid daily goal! Whole-star diminishing returns per `(module, tier)` segment (floor `+1⭐`) gently encourage topic variety and comfortable challenge, every milestone awards bonus stars, and the interactive monthly calendar shows stars earned per day
+- **18 Bilingual Achievements & Achievements Board (`🏆`)** with animated celebration cards (sunburst rays, 3D medal flip, golden confetti, Web Audio fanfare) and **HD Neural Voiceover** explaining why each achievement was earned (tap any unlocked medal to replay)
+- **Solved Log (`📜`)** to revisit any previously solved puzzle
+- **Friendly LAN URL (`http://games.local:8080`)** via automatic Avahi mDNS publishing so iPads, phones, and laptops on home Wi-Fi can open it without typing an IP address
 - **Structured bilingual reading tracks** (`50` verified levels each for `Reading EN` & `Reading RU`)
 - **Local Dual-Language Neural TTS** (optional 1-command install via `setup_tts.py`):
   - **English:** Kokoro-82M ONNX (`owl`, `clumsy`, `clear` voices)
@@ -39,6 +42,10 @@ Requires Python 3.10+. Core app needs no `pip install`:
 ```bash
 python3 play_home.py
 ```
+
+By default, if `avahi-publish` is available on Linux, the launcher publishes `http://games.local:8080` on your home Wi-Fi (customize with `--mdns-name` or disable with `--no-mdns`).
+
+To drop the `:8080` port and open plain `http://games.local`, run on port 80 with `CAP_NET_BIND_SERVICE` (for example in a `systemd` unit with `AmbientCapabilities=CAP_NET_BIND_SERVICE` and `ExecStart=/usr/bin/python3 /path/to/play_home.py --port 80`).
 
 ### Enable HD Local Neural Voices (EN + RU)
 

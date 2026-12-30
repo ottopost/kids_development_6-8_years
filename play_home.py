@@ -17,9 +17,11 @@ import http.server
 import ipaddress
 import json
 import re
+import shutil
 import socket
 import subprocess
 import sys
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -155,6 +157,59 @@ def detect_lan_ip() -> str | None:
     return ips[0][1] if ips else None
 
 
+def format_mdns_url(mdns_name: str, port: int) -> str:
+    """Return a clean URL for an mDNS hostname, omitting port 80."""
+    host = mdns_name.strip().rstrip(".")
+    return f"http://{host}" if port == 80 else f"http://{host}:{port}"
+
+
+def start_mdns_publisher(mdns_name: str, ip_str: str) -> subprocess.Popen[bytes] | None:
+    """Publish `mdns_name -> ip_str` over local mDNS using avahi-publish if available."""
+    avahi_bin = shutil.which("avahi-publish")
+    if not avahi_bin or not mdns_name or not ip_str:
+        return None
+    try:
+        proc = subprocess.Popen(
+            [avahi_bin, "-a", "-R", mdns_name, ip_str],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+    except OSError:
+        return None
+
+    time.sleep(0.25)
+    if proc.poll() is not None:
+        if proc.stderr is not None:
+            try:
+                proc.stderr.close()
+            except OSError:
+                pass
+        return None
+    return proc
+
+
+def stop_mdns_publisher(proc: subprocess.Popen[bytes] | None) -> None:
+    """Stop a running avahi-publish background process cleanly."""
+    if proc is None:
+        return
+    try:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=1)
+    except OSError:
+        pass
+    finally:
+        if proc.stderr is not None:
+            try:
+                proc.stderr.close()
+            except OSError:
+                pass
+
+
 def build_single_file(out_path: Path = SINGLE_FILE) -> Path:
     """Inline CSS and JS assets into one self-contained HTML file."""
     html = (APP_DIR / "index.html").read_text(encoding="utf-8")
@@ -168,7 +223,7 @@ def build_single_file(out_path: Path = SINGLE_FILE) -> Path:
         lambda _: "<style>\n" + css + "\n</style>",
         html,
     )
-    for fname in ("levels_data.js", "illustrations.js", "engine.js", "generators.js", "reading_ui.js", "app.js"):
+    for fname in ("levels_data.js", "illustrations.js", "engine.js", "generators.js", "rewards.js", "reading_ui.js", "app.js"):
         fpath = APP_DIR / fname
         if not fpath.is_file():
             continue
@@ -351,6 +406,8 @@ def make_handler(tts_service: Any = None, directory: Path = APP_DIR) -> Any:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Home Wi-Fi launcher for Logic & Reading Lab")
     parser.add_argument("--port", type=int, default=8080, help="Starting port (default: 8080)")
+    parser.add_argument("--mdns-name", type=str, default="games.local", help="mDNS hostname to publish on LAN (default: games.local)")
+    parser.add_argument("--no-mdns", action="store_true", help="Disable mDNS hostname publishing")
     parser.add_argument("--build-single", action="store_true", help="Build home_app/logic_lab_single.html and exit")
     args = parser.parse_args()
 
@@ -383,8 +440,19 @@ def main() -> None:
         sys.exit(1)
 
     lan_ips = detect_lan_ips()
+    mdns_proc: subprocess.Popen[bytes] | None = None
+    mdns_url: str | None = None
+    if not args.no_mdns and args.mdns_name and lan_ips:
+        mdns_proc = start_mdns_publisher(args.mdns_name, lan_ips[0][1])
+        if mdns_proc is not None:
+            mdns_url = format_mdns_url(args.mdns_name, port)
+
     print("\n=== Logic & Reading Lab (Ages 6-8) ===")
     print(f"On this laptop: http://localhost:{port}")
+    if mdns_url:
+        print(f"Friendly LAN URL: {mdns_url}  (mDNS -> {lan_ips[0][1]})")
+    elif not args.no_mdns and args.mdns_name and lan_ips:
+        print(f"Note: Could not publish {args.mdns_name} (Avahi daemon unavailable or name taken).")
     if lan_ips:
         print("On iPad / phone (same Wi-Fi):")
         for iface, ip_str in lan_ips:
@@ -408,6 +476,7 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
+        stop_mdns_publisher(mdns_proc)
         httpd.server_close()
         tts_service.close()
 

@@ -225,6 +225,16 @@
         }
       });
     },
+    achievement: function () {
+      const fanfare = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+      fanfare.forEach((n, idx) => {
+        const d = idx * 0.085;
+        this.tone(n, 0.36, "triangle", 0.08, d);
+        this.tone(n * 0.5, 0.32, "sine", 0.04, d);
+      });
+      this.tone(1567.98, 0.55, "sine", 0.055, 0.44);
+      this.tone(1046.5, 0.55, "triangle", 0.05, 0.44);
+    },
   };
 
   // -------------------------------------------------------------------
@@ -344,12 +354,15 @@
 
   const PG = window.PuzzleGen;
   const SE = window.StarEconomy;
+  const RW = window.Rewards;
 
+  // Kept for seamless one-time migration of prior star totals & segment freshness
   const SESSION_KEY = "logic_lab_session_v1";
   const SOLVED_LOG_KEY = "logic_lab_solved_log_v1";
   const MAX_LOG_ENTRIES = 200;
 
   function todayISO() {
+    if (RW && RW.todayISO) return RW.todayISO();
     const d = new Date();
     const y = d.getFullYear();
     const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -357,34 +370,20 @@
     return y + "-" + m + "-" + day;
   }
 
-  function loadSession() {
+  function readLegacySession() {
     const today = todayISO();
-    const fallback = { date: today, stars: 0, goal: 15, segmentCounts: {}, totalStars: 0, goalCelebrated: false };
     try {
       const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
-      if (!saved || typeof saved !== "object") return fallback;
-      const goal = Number(saved.goal) || 15;
-      const totalStars = Number(saved.totalStars) || 0;
-      if (saved.date !== today) {
-        return { date: today, stars: 0, goal: goal, segmentCounts: {}, totalStars: totalStars, goalCelebrated: false };
-      }
+      if (!saved || typeof saved !== "object") return { totalStars: 0, segmentCounts: {} };
       return {
-        date: today,
-        stars: Number(saved.stars) || 0,
-        goal: goal,
-        segmentCounts: saved.segmentCounts && typeof saved.segmentCounts === "object" ? saved.segmentCounts : {},
-        totalStars: totalStars,
-        goalCelebrated: !!saved.goalCelebrated,
+        totalStars: Number(saved.totalStars) || 0,
+        segmentCounts: saved.date === today && saved.segmentCounts && typeof saved.segmentCounts === "object"
+          ? saved.segmentCounts
+          : {},
       };
     } catch (_) {
-      return fallback;
+      return { totalStars: 0, segmentCounts: {} };
     }
-  }
-
-  function saveSession() {
-    try {
-      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    } catch (_) {}
   }
 
   function loadSolvedLog() {
@@ -402,13 +401,49 @@
     } catch (_) {}
   }
 
-  let session = loadSession();
   let solvedLog = loadSolvedLog();
+  const legacySession = readLegacySession();
+  let rewards = RW
+    ? RW.loadRewards({
+        legacyTotalStars: legacySession.totalStars,
+        legacySegmentCounts: legacySession.segmentCounts,
+        solvedLog: solvedLog,
+      })
+    : {
+        totalStars: legacySession.totalStars || 0,
+        dailyStars: {},
+        claimedMilestones: [],
+        unlockedAchievements: {},
+        unseenAchCount: 0,
+        segmentCounts: legacySession.segmentCounts || {},
+        segmentDate: todayISO(),
+        noResetStreak: 0,
+        bestNoResetStreak: 0,
+        clumsyFixes: 0,
+        solvedSudoku9x9: false,
+        maxTier: 0,
+        moduleCounts: {},
+        totalSolved: 0,
+      };
+
+  function persistRewards() {
+    if (RW && RW.saveRewards) RW.saveRewards(rewards);
+  }
+
+  function ensureFreshSegmentDate() {
+    const today = todayISO();
+    if (rewards.segmentDate !== today) {
+      rewards.segmentDate = today;
+      rewards.segmentCounts = {};
+      persistRewards();
+    }
+  }
 
   function getNextStarReward(moduleId, tier) {
-    if (SE && SE.getNextStarReward) return SE.getNextStarReward(moduleId, tier, session.segmentCounts);
+    ensureFreshSegmentDate();
+    if (SE && SE.getNextStarReward) return SE.getNextStarReward(moduleId, tier, rewards.segmentCounts);
     const base = ({ 1: 2, 2: 3, 3: 4, 4: 5, 5: 6 })[tier] || 2;
-    const cnt = session.segmentCounts[moduleId + ":" + tier] || 0;
+    const cnt = (rewards.segmentCounts && rewards.segmentCounts[moduleId + ":" + tier]) || 0;
     return Math.max(1, base - cnt);
   }
 
@@ -416,45 +451,31 @@
     return solvedLog.some(function (e) { return e.id === levelId; });
   }
 
-  function startNewSession() {
-    session = {
-      date: todayISO(),
-      stars: 0,
-      goal: session.goal || 15,
-      segmentCounts: {},
-      totalStars: session.totalStars || 0,
-      goalCelebrated: false,
-    };
-    saveSession();
-    state.justHitGoal = false;
+  function resetTodayFreshness() {
+    rewards.segmentDate = todayISO();
+    rewards.segmentCounts = {};
+    persistRewards();
     SoundFX.nav();
     render();
   }
 
-  function setSessionGoal(g) {
-    session.goal = g;
-    session.goalCelebrated = session.stars >= session.goal;
-    saveSession();
-    SoundFX.click();
-    render();
-  }
-
   function awardStars(level) {
-    if (state.replayingFromLog) return 0;
-    if (level.procedural && isAlreadyInLog(level.id)) return 0;
-    if (!level.procedural && doneSet.has(level.id)) return 0;
+    if (state.replayingFromLog) return { earned: 0, events: [] };
+    if (level.procedural && isAlreadyInLog(level.id)) return { earned: 0, events: [] };
+    if (!level.procedural && doneSet.has(level.id)) return { earned: 0, events: [] };
 
+    const today = todayISO();
     const earned = getNextStarReward(level.module, level.difficulty);
     const segKey = level.module + ":" + level.difficulty;
-    session.segmentCounts[segKey] = (session.segmentCounts[segKey] || 0) + 1;
-    session.stars += earned;
-    session.totalStars += earned;
-    state.justHitGoal = false;
-    if (!session.goalCelebrated && session.stars >= session.goal) {
-      session.goalCelebrated = true;
-      state.justHitGoal = true;
+    rewards.segmentCounts[segKey] = (rewards.segmentCounts[segKey] || 0) + 1;
+
+    let events = [];
+    if (RW && RW.recordSolveAndEvaluate) {
+      events = RW.recordSolveAndEvaluate(rewards, level, earned, today) || [];
+    } else {
+      rewards.totalStars = (Number(rewards.totalStars) || 0) + earned;
     }
-    saveSession();
+    persistRewards();
 
     const entry = {
       id: level.id,
@@ -463,7 +484,7 @@
       difficulty: level.difficulty,
       starsEarned: earned,
       solvedAt: new Date().toISOString(),
-      sessionDate: session.date,
+      sessionDate: today,
     };
     if (level.procedural) {
       entry.level = clone(level);
@@ -474,7 +495,7 @@
     if (solvedLog.length > MAX_LOG_ENTRIES) solvedLog.length = MAX_LOG_ENTRIES;
     saveSolvedLog();
     triggerAnim("star_pop");
-    return earned;
+    return { earned: earned, events: events };
   }
 
   const state = {
@@ -483,10 +504,14 @@
     customLevel: null,
     replayingFromLog: false,
     lastEarnedStars: 0,
-    justHitGoal: false,
     starsOpen: false,
+    achOpen: false,
+    achFilter: "all",
+    calMonth: RW && RW.currentMonthKey ? RW.currentMonthKey() : todayISO().slice(0, 7),
+    selectedCalDate: todayISO(),
     logOpen: false,
     logFilter: "module",
+    rewardTimer: null,
     modGen: {
       matchsticks: { tier: 1, opt: "auto" },
       symmetry: { tier: 1, opt: "auto" },
@@ -725,21 +750,25 @@
     });
   }
 
-  function spawnConfetti() {
+  function spawnConfetti(palette) {
     if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       return;
     }
     const layer = ensureFxLayer();
     clearConfetti();
-    const colors = ["#4c6ef5", "#2b8a3e", "#fab005", "#e64980", "#0c8599", "#7950f2", "#fd7e14"];
-    for (let i = 0; i < 28; i++) {
+    const isGold = palette === "gold";
+    const colors = isGold
+      ? ["#ffd43b", "#fab005", "#fd7e14", "#fff3bf", "#ffe066", "#fcc419", "#ffffff"]
+      : ["#4c6ef5", "#2b8a3e", "#fab005", "#e64980", "#0c8599", "#7950f2", "#fd7e14"];
+    const total = isGold ? 42 : 28;
+    for (let i = 0; i < total; i++) {
       const piece = document.createElement("span");
       piece.className = "confetti-piece";
       const cx = (8 + Math.random() * 84).toFixed(1) + "%";
-      const drift = (Math.random() * 140 - 70).toFixed(0) + "px";
+      const drift = (Math.random() * 160 - 80).toFixed(0) + "px";
       const rot = (Math.random() * 720 - 360).toFixed(0) + "deg";
       const delay = (Math.random() * 0.25).toFixed(2) + "s";
-      const dur = (1.15 + Math.random() * 0.7).toFixed(2) + "s";
+      const dur = (1.2 + Math.random() * 0.85).toFixed(2) + "s";
       const bg = colors[i % colors.length];
       piece.style.setProperty("--cx", cx);
       piece.style.setProperty("--drift", drift);
@@ -754,11 +783,15 @@
       state.confettiTimer = null;
       const cur = document.getElementById("fx-layer");
       if (cur) cur.innerHTML = "";
-    }, 2100);
+    }, 2350);
   }
 
   function stopTimers() {
     cancelActiveDrag();
+    if (state.rewardTimer) {
+      clearTimeout(state.rewardTimer);
+      state.rewardTimer = null;
+    }
     if (state.replayTimer) {
       clearInterval(state.replayTimer);
       state.replayTimer = null;
@@ -789,7 +822,6 @@
     state.customLevel = null;
     state.replayingFromLog = false;
     state.lastEarnedStars = 0;
-    state.justHitGoal = false;
     state.moduleId = lvl.module;
     state.levelId = lvl.id;
     state.data = E.createInitialData(lvl);
@@ -838,7 +870,6 @@
     state.customLevel = lvl;
     state.replayingFromLog = false;
     state.lastEarnedStars = 0;
-    state.justHitGoal = false;
     state.levelId = lvl.id;
     state.data = E.createInitialData(lvl);
     state.history = [clone(state.data)];
@@ -874,7 +905,6 @@
     state.customLevel = lvl;
     state.replayingFromLog = true;
     state.lastEarnedStars = 0;
-    state.justHitGoal = false;
     state.levelId = lvl.id;
     state.data = E.createInitialData(lvl);
     state.history = [clone(state.data)];
@@ -905,14 +935,33 @@
   function maybeCelebrate(level, facts) {
     if (facts.solved && state.lastSolvedLevelId !== level.id) {
       state.lastSolvedLevelId = level.id;
-      const earned = awardStars(level);
-      state.lastEarnedStars = earned;
+      const res = awardStars(level);
+      state.lastEarnedStars = res.earned;
       if (!level.procedural) {
         doneSet.add(level.id);
         saveDone();
       }
       SoundFX.win();
       spawnConfetti();
+
+      if (res.events && res.events.length && RW && RW.showCelebrationQueue) {
+        const queueLang = level.lang === "ru" ? "ru" : "en";
+        if (state.rewardTimer) clearTimeout(state.rewardTimer);
+        state.rewardTimer = setTimeout(function () {
+          state.rewardTimer = null;
+          RW.showCelebrationQueue(res.events, {
+            lang: queueLang,
+            speak: function (txt, o) { VoiceBox.speak(txt, o); },
+            onCelebrate: function () {
+              SoundFX.achievement();
+              spawnConfetti("gold");
+            },
+            onDone: function () {
+              render();
+            },
+          });
+        }, 420);
+      }
     }
     if (!facts.solved && state.lastSolvedLevelId === level.id) {
       state.lastSolvedLevelId = null;
@@ -3108,7 +3157,8 @@
   // -------------------------------------------------------------------
   function runRobot() {
     if (state.robotRunning) return;
-    const level = E.getLevelById(state.levelId);
+    const level = getActiveLevel();
+    if (!level) return;
     const prog = state.data.program || [];
     const sim = E.simulateRobot(level, prog);
 
@@ -3319,56 +3369,41 @@
   }
 
   function renderStarsDrawer(anim) {
+    if (RW && RW.renderStarsCalendarDrawer) {
+      return RW.renderStarsCalendarDrawer(rewards, {
+        animate: !!(anim && anim.type === "drawer_open" && anim.key === "stars"),
+        calState: { monthKey: state.calMonth, selectedDate: state.selectedCalDate },
+        onCalChange: function (patch) {
+          if (patch.monthKey) state.calMonth = patch.monthKey;
+          if (patch.selectedDate) state.selectedCalDate = patch.selectedDate;
+          SoundFX.click();
+          render();
+        },
+        onResetFreshness: resetTodayFreshness,
+      });
+    }
     const card = document.createElement("div");
-    card.className = "stars-drawer" + (anim && anim.type === "drawer_open" && anim.key === "stars" ? " drawer-enter" : "");
-    const pct = Math.min(100, Math.round((session.stars / Math.max(1, session.goal)) * 100));
+    card.className = "stars-drawer";
+    card.textContent = "⭐ Total Stars: " + (Number(rewards.totalStars) || 0);
+    return card;
+  }
 
-    const head = document.createElement("div");
-    head.className = "sd-head";
-    head.innerHTML = "<strong>⭐ Session Stars: " + session.stars + " / " + session.goal + "</strong>" +
-      "<span class='sd-life'>🏆 Lifetime: " + session.totalStars + " ★</span>";
-    card.appendChild(head);
-
-    const track = document.createElement("div");
-    track.className = "sd-track";
-    const fill = document.createElement("div");
-    fill.className = "sd-fill" + (session.stars >= session.goal ? " full" : "");
-    fill.style.width = pct + "%";
-    track.appendChild(fill);
-    card.appendChild(track);
-
-    const note = document.createElement("div");
-    note.className = "sd-note";
-    note.textContent = session.stars >= session.goal
-      ? "🌟 Session goal reached! Keep exploring for fun or start a fresh session."
-      : "Fresh tiers and switching topics earn bonus stars! Repeating the same spot gently steps down to +1⭐.";
-    card.appendChild(note);
-
-    const ctrlRow = document.createElement("div");
-    ctrlRow.className = "sd-controls";
-    const gGrp = document.createElement("div");
-    gGrp.className = "gen-group";
-    const gLbl = document.createElement("span");
-    gLbl.className = "sd-lbl";
-    gLbl.textContent = "Goal:";
-    gGrp.appendChild(gLbl);
-    [10, 15, 20, 25].forEach(function (g) {
-      const gb = document.createElement("button");
-      gb.type = "button";
-      gb.className = "gen-pill mini" + (session.goal === g ? " selected" : "");
-      gb.textContent = g + " ★";
-      gb.addEventListener("click", function () { setSessionGoal(g); });
-      gGrp.appendChild(gb);
-    });
-    ctrlRow.appendChild(gGrp);
-
-    const resetSess = document.createElement("button");
-    resetSess.type = "button";
-    resetSess.className = "ctrl-btn";
-    resetSess.textContent = "🔄 New Session";
-    resetSess.addEventListener("click", startNewSession);
-    ctrlRow.appendChild(resetSess);
-    card.appendChild(ctrlRow);
+  function renderAchievementsDrawer(anim, lang) {
+    if (RW && RW.renderAchievementsBoard) {
+      return RW.renderAchievementsBoard(rewards, {
+        animate: !!(anim && anim.type === "drawer_open" && anim.key === "ach"),
+        lang: lang,
+        filter: state.achFilter,
+        onFilterChange: function (f) {
+          state.achFilter = f;
+          SoundFX.click();
+          render();
+        },
+        speak: function (txt, o) { VoiceBox.speak(txt, o); },
+      });
+    }
+    const card = document.createElement("div");
+    card.className = "ach-board";
     return card;
   }
 
@@ -3403,9 +3438,10 @@
     head.appendChild(filterGrp);
     card.appendChild(head);
 
+    const todayStr = todayISO();
     const filtered = solvedLog.filter(function (entry) {
       if (state.logFilter === "module") return entry.module === state.moduleId;
-      if (state.logFilter === "session") return entry.sessionDate === session.date;
+      if (state.logFilter === "session") return entry.sessionDate === todayStr;
       return true;
     });
 
@@ -3492,20 +3528,53 @@
     const utils = document.createElement("div");
     utils.className = "util-icons";
 
-    // Corner Session Star Rating Pill
+    // Corner Total Stars + Next Milestone Progress Pill
+    const totalStars = Math.max(0, Number(rewards.totalStars) || 0);
+    const msInfo = (RW && RW.getNextMilestone)
+      ? RW.getNextMilestone(totalStars, rewards.claimedMilestones)
+      : { target: 10, bonus: 3, pct: Math.min(100, Math.round((totalStars / 10) * 100)) };
     const starBtn = document.createElement("button");
     starBtn.type = "button";
-    const pct = Math.min(100, Math.round((session.stars / Math.max(1, session.goal)) * 100));
-    starBtn.className = "star-pill" + (session.stars >= session.goal ? " goal-hit" : "") + (state.starsOpen ? " on" : "") + (anim && anim.type === "star_pop" ? " star-pop" : "");
-    starBtn.title = "Session stars & goal";
-    starBtn.innerHTML = "<span class='sp-txt'>⭐ " + session.stars + " / " + session.goal + "</span><span class='sp-bar'><span class='sp-fill' style='width:" + pct + "%'></span></span>";
+    starBtn.className = "star-pill" + (state.starsOpen ? " on" : "") + (anim && anim.type === "star_pop" ? " star-pop" : "");
+    starBtn.title = "Total stars, next milestone (+" + msInfo.bonus + "★ bonus) & Star Calendar";
+    starBtn.innerHTML = "<span class='sp-txt'>⭐ " + totalStars + " <span class='sp-next'>→ " + msInfo.target + "</span></span>" +
+      "<span class='sp-bar'><span class='sp-fill' style='width:" + msInfo.pct + "%'></span></span>";
     starBtn.addEventListener("click", function () {
       state.starsOpen = !state.starsOpen;
+      if (state.starsOpen) state.achOpen = false;
       SoundFX.drawer();
       if (state.starsOpen) triggerAnim("drawer_open", "stars");
       render();
     });
     utils.appendChild(starBtn);
+
+    // Achievements Board Trophy Button
+    const unseenAch = Number(rewards.unseenAchCount) || 0;
+    const achBtn = document.createElement("button");
+    achBtn.type = "button";
+    achBtn.className = "icon-btn ach-btn" + (state.achOpen ? " on" : "") + (unseenAch > 0 ? " has-badge" : "");
+    achBtn.title = levelLang === "ru" ? "Доска достижений" : "Achievements Board";
+    achBtn.textContent = "🏆";
+    if (unseenAch > 0) {
+      const dot = document.createElement("span");
+      dot.className = "badge-dot";
+      dot.textContent = unseenAch > 9 ? "9+" : String(unseenAch);
+      achBtn.appendChild(dot);
+    }
+    achBtn.addEventListener("click", function () {
+      state.achOpen = !state.achOpen;
+      if (state.achOpen) {
+        state.starsOpen = false;
+        if (rewards.unseenAchCount > 0) {
+          rewards.unseenAchCount = 0;
+          persistRewards();
+        }
+        triggerAnim("drawer_open", "ach");
+      }
+      SoundFX.drawer();
+      render();
+    });
+    utils.appendChild(achBtn);
 
     const isDark = getTheme() === "dark";
     const themeBtn = document.createElement("button");
@@ -3569,9 +3638,14 @@
     topbar.appendChild(utils);
     root.appendChild(topbar);
 
-    // 1b. Collapsible Session Stars Drawer
+    // 1b. Collapsible Stars, Milestones & Star Calendar Drawer
     if (state.starsOpen) {
       root.appendChild(renderStarsDrawer(anim));
+    }
+
+    // 1c. Collapsible Achievements Board Drawer
+    if (state.achOpen) {
+      root.appendChild(renderAchievementsDrawer(anim, levelLang));
     }
 
     // 2. Navigator bar (Endless Log bar for Logic vs 50-level Map for Reading)
@@ -3984,13 +4058,6 @@
       }
       sb.appendChild(sBtns);
       bCard.appendChild(sb);
-
-      if (state.justHitGoal) {
-        const gb = document.createElement("div");
-        gb.className = "goal-banner";
-        gb.textContent = "🌟 Session goal complete! (" + session.stars + " / " + session.goal + " ★) Awesome focus today!";
-        bCard.appendChild(gb);
-      }
     }
 
     // Bottom status chips + controls
@@ -4047,6 +4114,10 @@
     resBtn.disabled = state.replayActive;
     resBtn.addEventListener("click", function () {
       SoundFX.reset();
+      if (!showSolved && !state.replayingFromLog) {
+        rewards.noResetStreak = 0;
+        persistRewards();
+      }
       if (level.procedural) {
         stopTimers();
         clearConfetti();

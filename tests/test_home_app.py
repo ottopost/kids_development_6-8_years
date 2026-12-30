@@ -101,6 +101,7 @@ class TestHomeApp(unittest.TestCase):
             "illustrations.js",
             "engine.js",
             "generators.js",
+            "rewards.js",
             "reading_ui.js",
             "app.js",
         ]
@@ -139,12 +140,13 @@ class TestHomeApp(unittest.TestCase):
         self.assertIn('lang="en"', html)
         self.assertLess(html.index("levels_data.js"), html.index("engine.js"))
         self.assertLess(html.index("engine.js"), html.index("generators.js"))
-        self.assertLess(html.index("generators.js"), html.index("app.js"))
+        self.assertLess(html.index("generators.js"), html.index("rewards.js"))
+        self.assertLess(html.index("rewards.js"), html.index("app.js"))
         self.assertLess(html.index("illustrations.js"), html.index("reading_ui.js"))
         self.assertLess(html.index("reading_ui.js"), html.index("app.js"))
 
     def test_js_syntax_balance(self) -> None:
-        for name in ("levels_data.js", "illustrations.js", "engine.js", "generators.js", "reading_ui.js", "app.js"):
+        for name in ("levels_data.js", "illustrations.js", "engine.js", "generators.js", "rewards.js", "reading_ui.js", "app.js"):
             src = (HOME_APP / name).read_text(encoding="utf-8")
             ok, msg = _check_balanced_js(src)
             self.assertTrue(ok, f"{name}: {msg}")
@@ -228,11 +230,14 @@ class TestHomeApp(unittest.TestCase):
         gen_js = (HOME_APP / "generators.js").read_text(encoding="utf-8")
         for token in ("PuzzleGen", "StarEconomy", "generateMatchsticks", "generateSymmetry", "generateScales", "generateRobot", "getNextStarReward"):
             self.assertIn(token, gen_js, f"Missing {token} in generators.js")
+        rewards_js = (HOME_APP / "rewards.js").read_text(encoding="utf-8")
+        for token in ("MILESTONE_LADDER", "ACHIEVEMENTS", "getNextMilestone", "claimMilestones", "renderCalendar", "renderStarsCalendarDrawer", "renderAchievementsBoard", "showCelebrationQueue"):
+            self.assertIn(token, rewards_js, f"Missing {token} in rewards.js")
         app_js = (HOME_APP / "app.js").read_text(encoding="utf-8")
-        for token in ("VoiceBox", "/api/tts/status", "ReadingUI", "startProcedural", "gen-bar", "logic_lab_session_v1", "logic_lab_solved_log_v1", "star-pill", "log-drawer"):
+        for token in ("VoiceBox", "/api/tts/status", "ReadingUI", "startProcedural", "gen-bar", "logic_lab_session_v1", "logic_lab_solved_log_v1", "star-pill", "log-drawer", "window.Rewards", "ach-btn", "renderAchievementsDrawer"):
             self.assertIn(token, app_js, f"Missing {token} in app.js")
         style_css = (HOME_APP / "style.css").read_text(encoding="utf-8")
-        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer"):
+        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer", ".cal-grid", ".ms-card", ".ach-board", ".reward-overlay", "@keyframes medalFlip", "@keyframes raySpin"):
             self.assertIn(token, style_css, f"Missing {token} in style.css")
 
     def test_tts_server_helpers(self) -> None:
@@ -274,6 +279,11 @@ class TestHomeApp(unittest.TestCase):
         ranked = play_home.parse_ip_brief_output(sample)
         self.assertEqual(ranked, [("wlp2s0", "192.168.1.42"), ("enp3s0", "192.168.1.20")])
 
+    def test_mdns_url_formatting(self) -> None:
+        self.assertEqual(play_home.format_mdns_url("games.local", 80), "http://games.local")
+        self.assertEqual(play_home.format_mdns_url("games.local.", 8080), "http://games.local:8080")
+        self.assertEqual(play_home.format_mdns_url(" my-lab.local ", 8000), "http://my-lab.local:8000")
+
     def test_local_http_serving_and_tts_status(self) -> None:
         class QuietNoCacheHandler(play_home.NoCacheHTTPRequestHandler):
             tts_service = None
@@ -289,13 +299,14 @@ class TestHomeApp(unittest.TestCase):
         try:
             for path in (
                 "/",
-                "/style.css?v=10",
-                "/levels_data.js?v=10",
-                "/illustrations.js?v=10",
-                "/engine.js?v=10",
-                "/generators.js?v=10",
-                "/reading_ui.js?v=10",
-                "/app.js?v=10",
+                "/style.css?v=11",
+                "/levels_data.js?v=11",
+                "/illustrations.js?v=11",
+                "/engine.js?v=11",
+                "/generators.js?v=11",
+                "/rewards.js?v=11",
+                "/reading_ui.js?v=11",
+                "/app.js?v=11",
             ):
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
