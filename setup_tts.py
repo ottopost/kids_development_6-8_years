@@ -77,7 +77,7 @@ def setup_kokoro_en() -> None:
     _run([
         str(VENV_PY), "-m", "pip", "install",
         "kokoro-onnx", "onnxruntime", "soundfile", "numpy",
-        "huggingface_hub", "ruaccent",
+        "huggingface_hub", "ruaccent", "transformers",
     ])
     kdir = MODELS_DIR / "kokoro"
     _download(KOKORO_MODEL_URL, kdir / "kokoro-v1.0.onnx", min_bytes=50_000_000)

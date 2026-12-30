@@ -916,6 +916,450 @@
     return { family: "reading_en", kind: k, checks: [], solved: false, reason: "" };
   }
 
+  // -------------------------------------------------------------------
+  // On-the-fly procedural Sudoku generator (unique-solution verified)
+  // -------------------------------------------------------------------
+  const SUDOKU_THEMES = {
+    4: {
+      emoji: [
+        { name: "Butterflies", symbols: ["🦋", "🐞", "🐝", "🐛"] },
+        { name: "Little People", symbols: ["👧", "👦", "🧑‍🚀", "🧙"] },
+        { name: "Pets & Friends", symbols: ["🐱", "🐶", "🐸", "🦊"] },
+        { name: "Sweet Fruits", symbols: ["🍓", "🍌", "🍏", "🍇"] },
+        { name: "Sky & Garden", symbols: ["☀️", "🌙", "🌈", "🌸"] },
+        { name: "Zoom Vehicles", symbols: ["🚗", "🚀", "⛵", "🚂"] },
+      ],
+      letter: [{ name: "Letters A-D", symbols: ["A", "B", "C", "D"] }],
+      number: [{ name: "Numbers 1-4", symbols: ["1", "2", "3", "4"] }],
+    },
+    6: {
+      emoji: [
+        { name: "Butterfly Garden", symbols: ["🦋", "🐞", "🐝", "🐌", "🌸", "🍄"] },
+        { name: "Little People", symbols: ["👧", "👦", "👸", "🧙", "🧑‍🚀", "🤠"] },
+        { name: "Animal Club", symbols: ["🐱", "🐶", "🐸", "🦊", "🐼", "🦁"] },
+        { name: "Fruit Basket", symbols: ["🍓", "🍌", "🍏", "🍇", "🍊", "🍉"] },
+      ],
+      letter: [{ name: "Letters A-F", symbols: ["A", "B", "C", "D", "E", "F"] }],
+      number: [{ name: "Numbers 1-6", symbols: ["1", "2", "3", "4", "5", "6"] }],
+    },
+    9: {
+      emoji: [
+        { name: "Nature Mix", symbols: ["🦋", "🌸", "🍄", "☀️", "🌙", "🌈", "🍀", "🍓", "⭐"] },
+        { name: "Critter World", symbols: ["🐱", "🐶", "🐸", "🦊", "🐼", "🦁", "🐝", "🐞", "🐢"] },
+      ],
+      letter: [{ name: "Letters A-I", symbols: ["A", "B", "C", "D", "E", "F", "G", "H", "I"] }],
+      number: [{ name: "Numbers 1-9", symbols: ["1", "2", "3", "4", "5", "6", "7", "8", "9"] }],
+    },
+  };
+
+  const SUDOKU_BLANK_RANGES = {
+    4: { 1: [4, 6], 2: [7, 9], 3: [9, 10], 4: [10, 11], 5: [11, 12] },
+    6: { 1: [8, 10], 2: [11, 14], 3: [14, 17], 4: [18, 21], 5: [21, 24] },
+    9: { 1: [18, 24], 2: [25, 31], 3: [32, 37], 4: [38, 43], 5: [44, 50] },
+  };
+
+  const SUDOKU_TIERS = {
+    1: { size: 4, label: "Warmup", maxLogic: 1, prefLogic: 1 },
+    2: { size: 4, label: "Explorer", maxLogic: 2, prefLogic: 1 },
+    3: { size: 6, label: "Thinker", maxLogic: 2, prefLogic: 2 },
+    4: { size: 6, label: "Challenger", maxLogic: 2, prefLogic: 2 },
+    5: { size: 9, label: "Master", maxLogic: 3, prefLogic: 2 },
+  };
+
+  function bitCount(x) {
+    let n = x | 0;
+    let c = 0;
+    while (n) {
+      n &= n - 1;
+      c++;
+    }
+    return c;
+  }
+
+  function shuffleArr(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = arr[i];
+      arr[i] = arr[j];
+      arr[j] = tmp;
+    }
+    return arr;
+  }
+
+  function randInt(lo, hi) {
+    return lo + Math.floor(Math.random() * (hi - lo + 1));
+  }
+
+  function generateSolvedSudoku(size, boxR, boxC) {
+    const base = [];
+    for (let r = 0; r < size; r++) {
+      const row = [];
+      for (let c = 0; c < size; c++) {
+        row.push(((r % boxR) * boxC + Math.floor(r / boxR) + c) % size);
+      }
+      base.push(row);
+    }
+
+    const symPerm = shuffleArr(Array.from({ length: size }, function (_, i) { return i; }));
+    const numBands = Math.floor(size / boxR);
+    const numStacks = Math.floor(size / boxC);
+
+    const rowOrder = [];
+    shuffleArr(Array.from({ length: numBands }, function (_, i) { return i; })).forEach(function (b) {
+      shuffleArr(Array.from({ length: boxR }, function (_, i) { return b * boxR + i; })).forEach(function (r) {
+        rowOrder.push(r);
+      });
+    });
+
+    const colOrder = [];
+    shuffleArr(Array.from({ length: numStacks }, function (_, i) { return i; })).forEach(function (s) {
+      shuffleArr(Array.from({ length: boxC }, function (_, i) { return s * boxC + i; })).forEach(function (c) {
+        colOrder.push(c);
+      });
+    });
+
+    let out = rowOrder.map(function (r) {
+      return colOrder.map(function (c) {
+        return symPerm[base[r][c]];
+      });
+    });
+
+    if (boxR === boxC && Math.random() < 0.5) {
+      const tr = Array.from({ length: size }, function () { return new Array(size); });
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) tr[c][r] = out[r][c];
+      }
+      out = tr;
+    }
+    return out;
+  }
+
+  function countSudokuSolutions(grid, size, boxR, boxC, limit) {
+    const lim = limit === undefined ? 2 : limit;
+    const boxesPerRow = Math.floor(size / boxC);
+    const fullMask = (1 << size) - 1;
+    const rowM = new Array(size).fill(0);
+    const colM = new Array(size).fill(0);
+    const boxM = new Array(size).fill(0);
+    const board = grid.map(function (row) { return row.slice(); });
+
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        const v = board[r][c];
+        if (v >= 0) {
+          const bit = 1 << v;
+          const b = Math.floor(r / boxR) * boxesPerRow + Math.floor(c / boxC);
+          if ((rowM[r] & bit) || (colM[c] & bit) || (boxM[b] & bit)) return 0;
+          rowM[r] |= bit;
+          colM[c] |= bit;
+          boxM[b] |= bit;
+        }
+      }
+    }
+
+    let found = 0;
+    function solve() {
+      if (found >= lim) return;
+      let bestR = -1;
+      let bestC = -1;
+      let bestB = -1;
+      let bestAvail = 0;
+      let bestCnt = size + 1;
+
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          if (board[r][c] >= 0) continue;
+          const b = Math.floor(r / boxR) * boxesPerRow + Math.floor(c / boxC);
+          const avail = fullMask & ~(rowM[r] | colM[c] | boxM[b]);
+          const cnt = bitCount(avail);
+          if (cnt === 0) return;
+          if (cnt < bestCnt) {
+            bestCnt = cnt;
+            bestR = r;
+            bestC = c;
+            bestB = b;
+            bestAvail = avail;
+            if (cnt === 1) break;
+          }
+        }
+        if (bestCnt === 1) break;
+      }
+
+      if (bestR < 0) {
+        found++;
+        return;
+      }
+
+      let avail = bestAvail;
+      while (avail && found < lim) {
+        const bit = avail & -avail;
+        avail ^= bit;
+        const val = 31 - Math.clz32(bit);
+        board[bestR][bestC] = val;
+        rowM[bestR] |= bit;
+        colM[bestC] |= bit;
+        boxM[bestB] |= bit;
+        solve();
+        board[bestR][bestC] = -1;
+        rowM[bestR] ^= bit;
+        colM[bestC] ^= bit;
+        boxM[bestB] ^= bit;
+      }
+    }
+
+    solve();
+    return found;
+  }
+
+  function gradeSudokuLogic(given, size, boxR, boxC) {
+    const boxesPerRow = Math.floor(size / boxC);
+    const fullMask = (1 << size) - 1;
+    const board = given.map(function (row) { return row.slice(); });
+    const rowM = new Array(size).fill(0);
+    const colM = new Array(size).fill(0);
+    const boxM = new Array(size).fill(0);
+    let empty = 0;
+
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        const v = board[r][c];
+        if (v >= 0) {
+          const bit = 1 << v;
+          const b = Math.floor(r / boxR) * boxesPerRow + Math.floor(c / boxC);
+          rowM[r] |= bit;
+          colM[c] |= bit;
+          boxM[b] |= bit;
+        } else {
+          empty++;
+        }
+      }
+    }
+
+    function place(r, c, v) {
+      const bit = 1 << v;
+      const b = Math.floor(r / boxR) * boxesPerRow + Math.floor(c / boxC);
+      board[r][c] = v;
+      rowM[r] |= bit;
+      colM[c] |= bit;
+      boxM[b] |= bit;
+      empty--;
+    }
+
+    let usedHidden = false;
+    while (empty > 0) {
+      let progress = false;
+
+      // Pass 1: Naked Singles
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          if (board[r][c] >= 0) continue;
+          const b = Math.floor(r / boxR) * boxesPerRow + Math.floor(c / boxC);
+          const avail = fullMask & ~(rowM[r] | colM[c] | boxM[b]);
+          const cnt = bitCount(avail);
+          if (cnt === 0) return { solvedBySingles: false, usedHidden: usedHidden, maxStepDifficulty: 3 };
+          if (cnt === 1) {
+            place(r, c, 31 - Math.clz32(avail));
+            progress = true;
+          }
+        }
+      }
+      if (progress) continue;
+
+      // Pass 2: Hidden Singles (rows, columns, boxes)
+      for (let v = 0; v < size && !progress; v++) {
+        const bit = 1 << v;
+        for (let r = 0; r < size && !progress; r++) {
+          if (rowM[r] & bit) continue;
+          let count = 0;
+          let lastC = -1;
+          for (let c = 0; c < size; c++) {
+            if (board[r][c] >= 0) continue;
+            const b = Math.floor(r / boxR) * boxesPerRow + Math.floor(c / boxC);
+            if (!(colM[c] & bit) && !(boxM[b] & bit)) {
+              count++;
+              lastC = c;
+            }
+          }
+          if (count === 1) {
+            place(r, lastC, v);
+            usedHidden = true;
+            progress = true;
+          }
+        }
+        for (let c = 0; c < size && !progress; c++) {
+          if (colM[c] & bit) continue;
+          let count = 0;
+          let lastR = -1;
+          for (let r = 0; r < size; r++) {
+            if (board[r][c] >= 0) continue;
+            const b = Math.floor(r / boxR) * boxesPerRow + Math.floor(c / boxC);
+            if (!(rowM[r] & bit) && !(boxM[b] & bit)) {
+              count++;
+              lastR = r;
+            }
+          }
+          if (count === 1) {
+            place(lastR, c, v);
+            usedHidden = true;
+            progress = true;
+          }
+        }
+        for (let b = 0; b < size && !progress; b++) {
+          if (boxM[b] & bit) continue;
+          const br = Math.floor(b / boxesPerRow) * boxR;
+          const bc = (b % boxesPerRow) * boxC;
+          let count = 0;
+          let lastR = -1;
+          let lastC = -1;
+          for (let rr = br; rr < br + boxR; rr++) {
+            for (let cc = bc; cc < bc + boxC; cc++) {
+              if (board[rr][cc] >= 0) continue;
+              if (!(rowM[rr] & bit) && !(colM[cc] & bit)) {
+                count++;
+                lastR = rr;
+                lastC = cc;
+              }
+            }
+          }
+          if (count === 1) {
+            place(lastR, lastC, v);
+            usedHidden = true;
+            progress = true;
+          }
+        }
+      }
+
+      if (!progress) {
+        return { solvedBySingles: false, usedHidden: usedHidden, maxStepDifficulty: 3 };
+      }
+    }
+
+    return { solvedBySingles: true, usedHidden: usedHidden, maxStepDifficulty: usedHidden ? 2 : 1 };
+  }
+
+  function carveUniqueSudoku(solved, size, boxR, boxC, targetBlanks) {
+    const puzzle = solved.map(function (row) { return row.slice(); });
+    const positions = [];
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) positions.push([r, c]);
+    }
+    shuffleArr(positions);
+
+    let removed = 0;
+    let rejections = 0;
+    const maxRejections = size === 9 ? 28 : 40;
+    for (let i = 0; i < positions.length; i++) {
+      if (removed >= targetBlanks) break;
+      if (rejections >= maxRejections) break;
+      const r = positions[i][0];
+      const c = positions[i][1];
+      const old = puzzle[r][c];
+      puzzle[r][c] = -1;
+      if (countSudokuSolutions(puzzle, size, boxR, boxC, 2) === 1) {
+        removed++;
+        rejections = 0;
+      } else {
+        puzzle[r][c] = old;
+        rejections++;
+      }
+    }
+    return { given: puzzle, blanks: removed };
+  }
+
+  function generateSudoku(opts) {
+    const o = opts || {};
+    const tier = Math.max(1, Math.min(5, Number(o.tier) || 1));
+    const preset = SUDOKU_TIERS[tier];
+    const size = (o.size === 4 || o.size === 6 || o.size === 9) ? o.size : preset.size;
+    const boxR = size === 4 ? 2 : (size === 6 ? 2 : 3);
+    const boxC = size === 4 ? 2 : 3;
+
+    let symKind = o.symbolKind;
+    if (symKind !== "emoji" && symKind !== "letter" && symKind !== "number") {
+      if (tier <= 3) symKind = "emoji";
+      else if (tier === 4) {
+        const pool = ["emoji", "letter", "number"];
+        symKind = pool[Math.floor(Math.random() * pool.length)];
+      } else {
+        symKind = Math.random() < 0.55 ? "number" : "letter";
+      }
+    }
+
+    const themeList = SUDOKU_THEMES[size][symKind];
+    const avoid = o.avoidTheme || "";
+    const filtered = themeList.length > 1 ? themeList.filter(function (t) { return t.name !== avoid; }) : themeList;
+    const theme = filtered[Math.floor(Math.random() * filtered.length)];
+
+    const range = SUDOKU_BLANK_RANGES[size][tier];
+    const targetBlanks = randInt(range[0], range[1]);
+
+    let best = null;
+    let bestScore = Infinity;
+    const attempts = size === 9 ? 5 : 8;
+
+    for (let a = 0; a < attempts; a++) {
+      const solved = generateSolvedSudoku(size, boxR, boxC);
+      const carved = carveUniqueSudoku(solved, size, boxR, boxC, targetBlanks);
+      if (carved.blanks < Math.max(2, Math.floor(range[0] * 0.6))) continue;
+      if (countSudokuSolutions(carved.given, size, boxR, boxC, 2) !== 1) continue;
+
+      const grade = gradeSudokuLogic(carved.given, size, boxR, boxC);
+      const blankGap = Math.abs(carved.blanks - targetBlanks);
+      const logicGap = Math.abs(grade.maxStepDifficulty - preset.prefLogic);
+      const overHardPenalty = grade.maxStepDifficulty > preset.maxLogic ? 8 : 0;
+      const score = blankGap + logicGap * 2.5 + overHardPenalty;
+
+      if (score < bestScore) {
+        bestScore = score;
+        best = { solved: solved, given: carved.given, blanks: carved.blanks, grade: grade };
+        if (blankGap === 0 && overHardPenalty === 0 && grade.maxStepDifficulty === preset.prefLogic) break;
+      }
+    }
+
+    if (!best) {
+      const fallbackSolved = generateSolvedSudoku(size, boxR, boxC);
+      const fallbackCarved = carveUniqueSudoku(fallbackSolved, size, boxR, boxC, Math.max(3, range[0]));
+      const fallbackGrade = gradeSudokuLogic(fallbackCarved.given, size, boxR, boxC);
+      best = { solved: fallbackSolved, given: fallbackCarved.given, blanks: fallbackCarved.blanks, grade: fallbackGrade };
+    }
+
+    const kindWord = symKind === "emoji" ? "picture" : (symKind === "letter" ? "letter" : "number");
+    const gradeLabel = best.grade.maxStepDifficulty === 1
+      ? "Singles"
+      : (best.grade.maxStepDifficulty === 2 ? "Hidden Singles" : "Deep Logic");
+
+    return {
+      id: "su_gen_" + Date.now() + "_" + Math.floor(Math.random() * 10000),
+      procedural: true,
+      module: "sudoku",
+      family: "sudoku",
+      difficulty: tier,
+      size: size,
+      box_r: boxR,
+      box_c: boxC,
+      symbols: theme.symbols.slice(),
+      symbol_kind: symKind,
+      theme_name: theme.name,
+      given: best.given,
+      blanks: best.blanks,
+      logic_grade: best.grade.maxStepDifficulty,
+      logic_label: gradeLabel,
+      title: theme.name + " " + size + "×" + size + " (" + preset.label + ")",
+      short_title: "🎲",
+      bot_role: "calm",
+      prompt_text: "Fill every empty spot so each row, column, and " + boxR + "×" + boxC + " box has one of each " + kindWord + "!",
+      parent_why:
+        "Freshly generated " + size + "×" + size + " Sudoku with a proven unique solution (" +
+        best.blanks + " blanks · " + gradeLabel + ").",
+      parent_questions: [
+        "Which row, column, or box has only ONE missing spot right now?",
+        "Where can this " + kindWord + " go inside this " + boxR + "×" + boxC + " box?",
+      ],
+      parent_tip: "Use the generator bar above anytime for a brand-new board, size, or difficulty!",
+      solution: { grid: best.solved },
+    };
+  }
+
   function analyze(level, data) {
     if (level.family === "matchsticks") return analyzeMatchsticks(level, data);
     if (level.family === "symmetry") return analyzeSymmetry(level, data);
@@ -942,5 +1386,8 @@
     makeFullGridEdges: makeFullGridEdges,
     getValidMatchEdges: getValidMatchEdges,
     triEdgeEndpoints: triEdgeEndpoints,
+    generateSudoku: generateSudoku,
+    countSudokuSolutions: countSudokuSolutions,
+    gradeSudokuLogic: gradeSudokuLogic,
   };
 })(window);

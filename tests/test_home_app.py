@@ -100,13 +100,14 @@ class TestHomeApp(unittest.TestCase):
             "levels_data.js",
             "illustrations.js",
             "engine.js",
+            "generators.js",
             "reading_ui.js",
             "app.js",
         ]
         self.assertFalse((HOME_APP / "igroteka_single.html").exists(), "Stale Russian bundle should be removed")
         self.assertFalse((HOME_APP / "logic_lab_single.html").exists(), "Standalone bundle should be removed")
 
-        strict_no_cyrillic = {"index.html", "style.css", "illustrations.js", "engine.js"}
+        strict_no_cyrillic = {"index.html", "style.css", "illustrations.js", "engine.js", "generators.js"}
         for name in required:
             p = HOME_APP / name
             self.assertTrue(p.is_file(), f"Missing {p}")
@@ -137,11 +138,13 @@ class TestHomeApp(unittest.TestCase):
         self.assertNotIn('type="module"', html)
         self.assertIn('lang="en"', html)
         self.assertLess(html.index("levels_data.js"), html.index("engine.js"))
+        self.assertLess(html.index("engine.js"), html.index("generators.js"))
+        self.assertLess(html.index("generators.js"), html.index("app.js"))
         self.assertLess(html.index("illustrations.js"), html.index("reading_ui.js"))
         self.assertLess(html.index("reading_ui.js"), html.index("app.js"))
 
     def test_js_syntax_balance(self) -> None:
-        for name in ("levels_data.js", "illustrations.js", "engine.js", "reading_ui.js", "app.js"):
+        for name in ("levels_data.js", "illustrations.js", "engine.js", "generators.js", "reading_ui.js", "app.js"):
             src = (HOME_APP / name).read_text(encoding="utf-8")
             ok, msg = _check_balanced_js(src)
             self.assertTrue(ok, f"{name}: {msg}")
@@ -215,14 +218,22 @@ class TestHomeApp(unittest.TestCase):
             {"order", "locked_weigh", "broken_scale", "exact_slots", "transform", "find_heavy"},
         )
 
-        # Ensure hint system remains removed
+        # Ensure hint system remains removed and endless procedural generators + star economy are wired
         for mod, lvls in data.items():
             for l in lvls:
                 self.assertNotIn("hints", l, f"{mod}/{l['id']} should not contain hints")
+        engine_js = (HOME_APP / "engine.js").read_text(encoding="utf-8")
+        for token in ("generateSudoku", "countSudokuSolutions", "gradeSudokuLogic"):
+            self.assertIn(token, engine_js, f"Missing {token} in engine.js")
+        gen_js = (HOME_APP / "generators.js").read_text(encoding="utf-8")
+        for token in ("PuzzleGen", "StarEconomy", "generateMatchsticks", "generateSymmetry", "generateScales", "generateRobot", "getNextStarReward"):
+            self.assertIn(token, gen_js, f"Missing {token} in generators.js")
         app_js = (HOME_APP / "app.js").read_text(encoding="utf-8")
-        self.assertIn("VoiceBox", app_js)
-        self.assertIn("/api/tts/status", app_js)
-        self.assertIn("ReadingUI", app_js)
+        for token in ("VoiceBox", "/api/tts/status", "ReadingUI", "startProcedural", "gen-bar", "logic_lab_session_v1", "logic_lab_solved_log_v1", "star-pill", "log-drawer"):
+            self.assertIn(token, app_js, f"Missing {token} in app.js")
+        style_css = (HOME_APP / "style.css").read_text(encoding="utf-8")
+        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer"):
+            self.assertIn(token, style_css, f"Missing {token} in style.css")
 
     def test_tts_server_helpers(self) -> None:
         self.assertEqual(tts_server.strip_emojis("🦉 Hello! 🎉  world"), "Hello! world")
@@ -278,12 +289,13 @@ class TestHomeApp(unittest.TestCase):
         try:
             for path in (
                 "/",
-                "/style.css?v=8",
-                "/levels_data.js?v=8",
-                "/illustrations.js?v=8",
-                "/engine.js?v=8",
-                "/reading_ui.js?v=8",
-                "/app.js?v=8",
+                "/style.css?v=10",
+                "/levels_data.js?v=10",
+                "/illustrations.js?v=10",
+                "/engine.js?v=10",
+                "/generators.js?v=10",
+                "/reading_ui.js?v=10",
+                "/app.js?v=10",
             ):
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)

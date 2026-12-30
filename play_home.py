@@ -168,7 +168,7 @@ def build_single_file(out_path: Path = SINGLE_FILE) -> Path:
         lambda _: "<style>\n" + css + "\n</style>",
         html,
     )
-    for fname in ("levels_data.js", "illustrations.js", "engine.js", "reading_ui.js", "app.js"):
+    for fname in ("levels_data.js", "illustrations.js", "engine.js", "generators.js", "reading_ui.js", "app.js"):
         fpath = APP_DIR / fname
         if not fpath.is_file():
             continue

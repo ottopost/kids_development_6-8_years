@@ -342,9 +342,158 @@
     } catch (_) {}
   }
 
+  const PG = window.PuzzleGen;
+  const SE = window.StarEconomy;
+
+  const SESSION_KEY = "logic_lab_session_v1";
+  const SOLVED_LOG_KEY = "logic_lab_solved_log_v1";
+  const MAX_LOG_ENTRIES = 200;
+
+  function todayISO() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + day;
+  }
+
+  function loadSession() {
+    const today = todayISO();
+    const fallback = { date: today, stars: 0, goal: 15, segmentCounts: {}, totalStars: 0, goalCelebrated: false };
+    try {
+      const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+      if (!saved || typeof saved !== "object") return fallback;
+      const goal = Number(saved.goal) || 15;
+      const totalStars = Number(saved.totalStars) || 0;
+      if (saved.date !== today) {
+        return { date: today, stars: 0, goal: goal, segmentCounts: {}, totalStars: totalStars, goalCelebrated: false };
+      }
+      return {
+        date: today,
+        stars: Number(saved.stars) || 0,
+        goal: goal,
+        segmentCounts: saved.segmentCounts && typeof saved.segmentCounts === "object" ? saved.segmentCounts : {},
+        totalStars: totalStars,
+        goalCelebrated: !!saved.goalCelebrated,
+      };
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function saveSession() {
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    } catch (_) {}
+  }
+
+  function loadSolvedLog() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(SOLVED_LOG_KEY) || "[]");
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveSolvedLog() {
+    try {
+      localStorage.setItem(SOLVED_LOG_KEY, JSON.stringify(solvedLog.slice(0, MAX_LOG_ENTRIES)));
+    } catch (_) {}
+  }
+
+  let session = loadSession();
+  let solvedLog = loadSolvedLog();
+
+  function getNextStarReward(moduleId, tier) {
+    if (SE && SE.getNextStarReward) return SE.getNextStarReward(moduleId, tier, session.segmentCounts);
+    const base = ({ 1: 2, 2: 3, 3: 4, 4: 5, 5: 6 })[tier] || 2;
+    const cnt = session.segmentCounts[moduleId + ":" + tier] || 0;
+    return Math.max(1, base - cnt);
+  }
+
+  function isAlreadyInLog(levelId) {
+    return solvedLog.some(function (e) { return e.id === levelId; });
+  }
+
+  function startNewSession() {
+    session = {
+      date: todayISO(),
+      stars: 0,
+      goal: session.goal || 15,
+      segmentCounts: {},
+      totalStars: session.totalStars || 0,
+      goalCelebrated: false,
+    };
+    saveSession();
+    state.justHitGoal = false;
+    SoundFX.nav();
+    render();
+  }
+
+  function setSessionGoal(g) {
+    session.goal = g;
+    session.goalCelebrated = session.stars >= session.goal;
+    saveSession();
+    SoundFX.click();
+    render();
+  }
+
+  function awardStars(level) {
+    if (state.replayingFromLog) return 0;
+    if (level.procedural && isAlreadyInLog(level.id)) return 0;
+    if (!level.procedural && doneSet.has(level.id)) return 0;
+
+    const earned = getNextStarReward(level.module, level.difficulty);
+    const segKey = level.module + ":" + level.difficulty;
+    session.segmentCounts[segKey] = (session.segmentCounts[segKey] || 0) + 1;
+    session.stars += earned;
+    session.totalStars += earned;
+    state.justHitGoal = false;
+    if (!session.goalCelebrated && session.stars >= session.goal) {
+      session.goalCelebrated = true;
+      state.justHitGoal = true;
+    }
+    saveSession();
+
+    const entry = {
+      id: level.id,
+      module: level.module,
+      title: level.title,
+      difficulty: level.difficulty,
+      starsEarned: earned,
+      solvedAt: new Date().toISOString(),
+      sessionDate: session.date,
+    };
+    if (level.procedural) {
+      entry.level = clone(level);
+    } else {
+      entry.staticLevelId = level.id;
+    }
+    solvedLog.unshift(entry);
+    if (solvedLog.length > MAX_LOG_ENTRIES) solvedLog.length = MAX_LOG_ENTRIES;
+    saveSolvedLog();
+    triggerAnim("star_pop");
+    return earned;
+  }
+
   const state = {
     moduleId: "matchsticks",
     levelId: "m01",
+    customLevel: null,
+    replayingFromLog: false,
+    lastEarnedStars: 0,
+    justHitGoal: false,
+    starsOpen: false,
+    logOpen: false,
+    logFilter: "module",
+    modGen: {
+      matchsticks: { tier: 1, opt: "auto" },
+      symmetry: { tier: 1, opt: "auto" },
+      scales: { tier: 1, opt: "auto" },
+      sudoku: { tier: 1, opt: "auto", opt2: "auto" },
+      robot: { tier: 1, opt: "auto" },
+    },
     data: null,
     history: [],
     parentOpen: false,
@@ -628,16 +777,25 @@
 
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
 
+  function getActiveLevel() {
+    return state.customLevel || E.getLevelById(state.levelId);
+  }
+
   function loadLevel(levelId, closeMap) {
     stopTimers();
     clearConfetti();
     const lvl = E.getLevelById(levelId);
     if (!lvl) return;
+    state.customLevel = null;
+    state.replayingFromLog = false;
+    state.lastEarnedStars = 0;
+    state.justHitGoal = false;
     state.moduleId = lvl.module;
     state.levelId = lvl.id;
     state.data = E.createInitialData(lvl);
     state.history = [clone(state.data)];
     if (closeMap) state.mapOpen = false;
+    state.logOpen = false;
     state.selectedStick = null;
     state.selectedCmdIdx = null;
     state.selectedSudokuCell = null;
@@ -646,6 +804,91 @@
     state.selectedReadingItem = null;
     state.robotVisual = null;
     state.lastSolvedLevelId = null;
+    triggerAnim("level_enter");
+    render();
+  }
+
+  function startProcedural(moduleId, overrides) {
+    if (!PG || !PG.isProceduralModule(moduleId)) return;
+    stopTimers();
+    clearConfetti();
+    const cfg = state.modGen[moduleId] || { tier: 1, opt: "auto", opt2: "auto" };
+    if (overrides) {
+      if (overrides.tier !== undefined) cfg.tier = overrides.tier;
+      if (overrides.opt !== undefined) cfg.opt = overrides.opt;
+      if (overrides.opt2 !== undefined) cfg.opt2 = overrides.opt2;
+    }
+    state.modGen[moduleId] = cfg;
+
+    const genOpts = { tier: cfg.tier };
+    if (moduleId === "matchsticks") genOpts.gridMode = cfg.opt || "auto";
+    else if (moduleId === "symmetry") genOpts.axes = cfg.opt || "auto";
+    else if (moduleId === "scales") genOpts.kind = cfg.opt || "auto";
+    else if (moduleId === "sudoku") {
+      genOpts.size = cfg.opt === "auto" ? "auto" : Number(cfg.opt);
+      genOpts.symbolKind = cfg.opt2 || "auto";
+      genOpts.avoidTheme = state.customLevel && state.customLevel.procedural ? state.customLevel.theme_name : "";
+    } else if (moduleId === "robot") {
+      genOpts.bugMode = cfg.opt === "build" ? false : (cfg.opt === "fix" ? true : "auto");
+    }
+
+    const lvl = PG.generate(moduleId, genOpts);
+    if (!lvl) return;
+    state.moduleId = moduleId;
+    state.customLevel = lvl;
+    state.replayingFromLog = false;
+    state.lastEarnedStars = 0;
+    state.justHitGoal = false;
+    state.levelId = lvl.id;
+    state.data = E.createInitialData(lvl);
+    state.history = [clone(state.data)];
+    state.mapOpen = false;
+    state.logOpen = false;
+    state.selectedStick = null;
+    state.selectedCmdIdx = null;
+    state.selectedSudokuCell = null;
+    state.selectedTransform = null;
+    state.selectedBall = null;
+    state.selectedReadingItem = null;
+    state.robotVisual = null;
+    state.lastSolvedLevelId = null;
+    SoundFX.nav();
+    triggerAnim("level_enter");
+    render();
+  }
+
+  function openFromLog(entry) {
+    if (!entry) return;
+    if (entry.staticLevelId) {
+      state.logOpen = false;
+      loadLevel(entry.staticLevelId, true);
+      state.replayingFromLog = true;
+      render();
+      return;
+    }
+    if (!entry.level) return;
+    stopTimers();
+    clearConfetti();
+    const lvl = clone(entry.level);
+    state.moduleId = lvl.module;
+    state.customLevel = lvl;
+    state.replayingFromLog = true;
+    state.lastEarnedStars = 0;
+    state.justHitGoal = false;
+    state.levelId = lvl.id;
+    state.data = E.createInitialData(lvl);
+    state.history = [clone(state.data)];
+    state.logOpen = false;
+    state.mapOpen = false;
+    state.selectedStick = null;
+    state.selectedCmdIdx = null;
+    state.selectedSudokuCell = null;
+    state.selectedTransform = null;
+    state.selectedBall = null;
+    state.selectedReadingItem = null;
+    state.robotVisual = null;
+    state.lastSolvedLevelId = null;
+    SoundFX.nav();
     triggerAnim("level_enter");
     render();
   }
@@ -662,8 +905,12 @@
   function maybeCelebrate(level, facts) {
     if (facts.solved && state.lastSolvedLevelId !== level.id) {
       state.lastSolvedLevelId = level.id;
-      doneSet.add(level.id);
-      saveDone();
+      const earned = awardStars(level);
+      state.lastEarnedStars = earned;
+      if (!level.procedural) {
+        doneSet.add(level.id);
+        saveDone();
+      }
       SoundFX.win();
       spawnConfetti();
     }
@@ -2933,14 +3180,270 @@
   // -------------------------------------------------------------------
   // Main render
   // -------------------------------------------------------------------
+  function getModuleIcon(modId) {
+    const found = E.MODULES.find(function (m) { return m.id === modId; });
+    return found ? found.icon : "🎲";
+  }
+
+  function formatLogTime(iso) {
+    try {
+      const d = new Date(iso);
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function renderGenBar(moduleId, level) {
+    const cfg = state.modGen[moduleId] || { tier: 1, opt: "auto", opt2: "auto" };
+    const bar = document.createElement("div");
+    bar.className = "gen-bar";
+
+    const rowTop = document.createElement("div");
+    rowTop.className = "gen-row";
+
+    // Difficulty tier pills with live whole-star novelty bonus!
+    const tierGrp = document.createElement("div");
+    tierGrp.className = "gen-group";
+    [1, 2, 3, 4, 5].forEach(function (t) {
+      const b = document.createElement("button");
+      b.type = "button";
+      const reward = getNextStarReward(moduleId, t);
+      const base = (SE && SE.STAR_BASE[t]) || (t + 1);
+      const isActive = cfg.tier === t && !state.replayingFromLog;
+      const isWarmed = reward === 1 && base > 1;
+      b.className = "gen-pill" + (isActive ? " active" : "") + (isWarmed ? " warmed" : " fresh");
+      b.innerHTML = "<span class='gp-stars'>" + "★".repeat(t) + "</span> <span class='gp-rew'>+" + reward + "⭐</span>";
+      b.title = "Generate " + (TIER_NAMES[t] || ("Tier " + t)) + " (+" + reward + " stars)";
+      b.addEventListener("click", function () {
+        startProcedural(moduleId, { tier: t });
+      });
+      tierGrp.appendChild(b);
+    });
+    rowTop.appendChild(tierGrp);
+
+    const genBtn = document.createElement("button");
+    genBtn.type = "button";
+    genBtn.className = "gen-btn";
+    genBtn.textContent = "🎲 New Puzzle";
+    genBtn.title = "Generate a fresh verified puzzle at this difficulty";
+    genBtn.addEventListener("click", function () {
+      startProcedural(moduleId);
+    });
+    rowTop.appendChild(genBtn);
+    bar.appendChild(rowTop);
+
+    // Module-specific quick filter pills
+    const rowOpts = document.createElement("div");
+    rowOpts.className = "gen-row secondary";
+    const optsDef = {
+      matchsticks: [
+        { val: "auto", label: "Mix" },
+        { val: "square", label: "Square" },
+        { val: "diag", label: "45° Diag" },
+        { val: "tri", label: "60° Tri" },
+      ],
+      symmetry: [
+        { val: "auto", label: "Mix" },
+        { val: "v", label: "Vertical" },
+        { val: "h", label: "Water" },
+        { val: "vh", label: "4-Way" },
+        { val: "d", label: "Diagonal" },
+      ],
+      scales: [
+        { val: "auto", label: "Mix" },
+        { val: "order", label: "Order" },
+        { val: "locked_weigh", label: "Weigh" },
+        { val: "broken_scale", label: "Liar" },
+        { val: "exact_slots", label: "Slots" },
+        { val: "transform", label: "Algebra" },
+        { val: "find_heavy", label: "Balls" },
+      ],
+      sudoku: [
+        { val: "auto", label: "Auto size" },
+        { val: "4", label: "4×4" },
+        { val: "6", label: "6×6" },
+        { val: "9", label: "9×9" },
+      ],
+      robot: [
+        { val: "auto", label: "Mix" },
+        { val: "build", label: "Build" },
+        { val: "fix", label: "Fix Bot" },
+      ],
+    };
+
+    const g1 = document.createElement("div");
+    g1.className = "gen-group";
+    (optsDef[moduleId] || []).forEach(function (item) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "gen-pill mini" + (String(cfg.opt) === item.val ? " selected" : "");
+      b.textContent = item.label;
+      b.addEventListener("click", function () {
+        startProcedural(moduleId, { opt: item.val });
+      });
+      g1.appendChild(b);
+    });
+    rowOpts.appendChild(g1);
+
+    if (moduleId === "sudoku") {
+      const g2 = document.createElement("div");
+      g2.className = "gen-group";
+      [
+        { val: "auto", label: "Mix" },
+        { val: "emoji", label: "🦋" },
+        { val: "letter", label: "ABC" },
+        { val: "number", label: "123" },
+      ].forEach(function (item) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "gen-pill mini" + ((cfg.opt2 || "auto") === item.val ? " selected" : "");
+        b.textContent = item.label;
+        b.addEventListener("click", function () {
+          startProcedural(moduleId, { opt2: item.val });
+        });
+        g2.appendChild(b);
+      });
+      rowOpts.appendChild(g2);
+
+      if (level.procedural && level.blanks) {
+        const meta = document.createElement("span");
+        meta.className = "gen-meta";
+        meta.textContent = level.blanks + " blanks · " + (level.logic_label || "Unique");
+        rowOpts.appendChild(meta);
+      }
+    }
+
+    bar.appendChild(rowOpts);
+    return bar;
+  }
+
+  function renderStarsDrawer(anim) {
+    const card = document.createElement("div");
+    card.className = "stars-drawer" + (anim && anim.type === "drawer_open" && anim.key === "stars" ? " drawer-enter" : "");
+    const pct = Math.min(100, Math.round((session.stars / Math.max(1, session.goal)) * 100));
+
+    const head = document.createElement("div");
+    head.className = "sd-head";
+    head.innerHTML = "<strong>⭐ Session Stars: " + session.stars + " / " + session.goal + "</strong>" +
+      "<span class='sd-life'>🏆 Lifetime: " + session.totalStars + " ★</span>";
+    card.appendChild(head);
+
+    const track = document.createElement("div");
+    track.className = "sd-track";
+    const fill = document.createElement("div");
+    fill.className = "sd-fill" + (session.stars >= session.goal ? " full" : "");
+    fill.style.width = pct + "%";
+    track.appendChild(fill);
+    card.appendChild(track);
+
+    const note = document.createElement("div");
+    note.className = "sd-note";
+    note.textContent = session.stars >= session.goal
+      ? "🌟 Session goal reached! Keep exploring for fun or start a fresh session."
+      : "Fresh tiers and switching topics earn bonus stars! Repeating the same spot gently steps down to +1⭐.";
+    card.appendChild(note);
+
+    const ctrlRow = document.createElement("div");
+    ctrlRow.className = "sd-controls";
+    const gGrp = document.createElement("div");
+    gGrp.className = "gen-group";
+    const gLbl = document.createElement("span");
+    gLbl.className = "sd-lbl";
+    gLbl.textContent = "Goal:";
+    gGrp.appendChild(gLbl);
+    [10, 15, 20, 25].forEach(function (g) {
+      const gb = document.createElement("button");
+      gb.type = "button";
+      gb.className = "gen-pill mini" + (session.goal === g ? " selected" : "");
+      gb.textContent = g + " ★";
+      gb.addEventListener("click", function () { setSessionGoal(g); });
+      gGrp.appendChild(gb);
+    });
+    ctrlRow.appendChild(gGrp);
+
+    const resetSess = document.createElement("button");
+    resetSess.type = "button";
+    resetSess.className = "ctrl-btn";
+    resetSess.textContent = "🔄 New Session";
+    resetSess.addEventListener("click", startNewSession);
+    ctrlRow.appendChild(resetSess);
+    card.appendChild(ctrlRow);
+    return card;
+  }
+
+  function renderLogDrawer(anim) {
+    const card = document.createElement("div");
+    card.className = "log-drawer" + (anim && anim.type === "drawer_open" && anim.key === "log" ? " drawer-enter" : "");
+
+    const head = document.createElement("div");
+    head.className = "log-head";
+    const hTitle = document.createElement("strong");
+    hTitle.textContent = "📜 Solved Log (" + solvedLog.length + ")";
+    head.appendChild(hTitle);
+
+    const filterGrp = document.createElement("div");
+    filterGrp.className = "gen-group";
+    [
+      { val: "module", label: "This Topic" },
+      { val: "session", label: "Today" },
+      { val: "all", label: "All" },
+    ].forEach(function (f) {
+      const fb = document.createElement("button");
+      fb.type = "button";
+      fb.className = "gen-pill mini" + (state.logFilter === f.val ? " selected" : "");
+      fb.textContent = f.label;
+      fb.addEventListener("click", function () {
+        state.logFilter = f.val;
+        SoundFX.click();
+        render();
+      });
+      filterGrp.appendChild(fb);
+    });
+    head.appendChild(filterGrp);
+    card.appendChild(head);
+
+    const filtered = solvedLog.filter(function (entry) {
+      if (state.logFilter === "module") return entry.module === state.moduleId;
+      if (state.logFilter === "session") return entry.sessionDate === session.date;
+      return true;
+    });
+
+    if (!filtered.length) {
+      const empty = document.createElement("div");
+      empty.className = "log-empty";
+      empty.textContent = "No solved puzzles here yet — solve one to save it to your log!";
+      card.appendChild(empty);
+      return card;
+    }
+
+    const list = document.createElement("div");
+    list.className = "log-list";
+    filtered.forEach(function (entry) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "log-item" + (entry.id === state.levelId ? " active" : "");
+      row.innerHTML =
+        "<span class='log-ico'>" + getModuleIcon(entry.module) + "</span>" +
+        "<span class='log-info'><span class='log-title'>" + entry.title + "</span>" +
+        "<span class='log-sub'>" + "★".repeat(entry.difficulty || 1) + " · " + formatLogTime(entry.solvedAt) + "</span></span>" +
+        "<span class='log-stars'>+" + (entry.starsEarned || 1) + "⭐</span>";
+      row.addEventListener("click", function () { openFromLog(entry); });
+      list.appendChild(row);
+    });
+    card.appendChild(list);
+    return card;
+  }
+
   function render() {
     const root = document.getElementById("app");
-    const level = E.getLevelById(state.levelId);
+    const level = getActiveLevel();
     if (!level) {
       root.innerHTML = "<div style='padding:32px;text-align:center'>Missing level data (levels_data.js).</div>";
       return;
     }
 
+    const isProcMod = !!(PG && PG.isProceduralModule(state.moduleId));
     const isReading = level.family === "reading_en" || level.family === "reading_ru";
     const levelLang = level.lang || "en";
     const RUI = window.ReadingUI;
@@ -2962,7 +3465,7 @@
 
     root.innerHTML = "";
 
-    // 1. Topbar (module tabs + sound / speak / parent buttons)
+    // 1. Topbar (module tabs + corner star badge + utility icons)
     const topbar = document.createElement("div");
     topbar.className = "topbar";
 
@@ -2973,11 +3476,14 @@
       btn.className = "mod-tab" + (m.id === state.moduleId ? " active" : "");
       btn.textContent = m.icon + " " + (m.id === "reading_ru" && RUI && RUI.getLocalizedChrome ? "Чтение RU" : m.title);
       btn.addEventListener("click", function () {
-        const list = E.getLevelsForModule(m.id);
-        SoundFX.nav();
-        // Resume at first unsolved level in module for effortless continuity
-        const nextUnsolved = list.find(function (l) { return !doneSet.has(l.id); });
-        loadLevel((nextUnsolved || list[0]).id, true);
+        if (PG && PG.isProceduralModule(m.id)) {
+          startProcedural(m.id);
+        } else {
+          const list = E.getLevelsForModule(m.id);
+          SoundFX.nav();
+          const nextUnsolved = list.find(function (l) { return !doneSet.has(l.id); });
+          loadLevel((nextUnsolved || list[0]).id, true);
+        }
       });
       modTabs.appendChild(btn);
     });
@@ -2985,6 +3491,21 @@
 
     const utils = document.createElement("div");
     utils.className = "util-icons";
+
+    // Corner Session Star Rating Pill
+    const starBtn = document.createElement("button");
+    starBtn.type = "button";
+    const pct = Math.min(100, Math.round((session.stars / Math.max(1, session.goal)) * 100));
+    starBtn.className = "star-pill" + (session.stars >= session.goal ? " goal-hit" : "") + (state.starsOpen ? " on" : "") + (anim && anim.type === "star_pop" ? " star-pop" : "");
+    starBtn.title = "Session stars & goal";
+    starBtn.innerHTML = "<span class='sp-txt'>⭐ " + session.stars + " / " + session.goal + "</span><span class='sp-bar'><span class='sp-fill' style='width:" + pct + "%'></span></span>";
+    starBtn.addEventListener("click", function () {
+      state.starsOpen = !state.starsOpen;
+      SoundFX.drawer();
+      if (state.starsOpen) triggerAnim("drawer_open", "stars");
+      render();
+    });
+    utils.appendChild(starBtn);
 
     const isDark = getTheme() === "dark";
     const themeBtn = document.createElement("button");
@@ -3048,87 +3569,122 @@
     topbar.appendChild(utils);
     root.appendChild(topbar);
 
-    // 2. Compact 50-level Navigator bar
+    // 1b. Collapsible Session Stars Drawer
+    if (state.starsOpen) {
+      root.appendChild(renderStarsDrawer(anim));
+    }
+
+    // 2. Navigator bar (Endless Log bar for Logic vs 50-level Map for Reading)
     const navRow = document.createElement("div");
     navRow.className = "nav-row";
 
-    const navCtrl = document.createElement("div");
-    navCtrl.className = "nav-controls";
-
-    const prevId = neighborLevelId(level, -1);
-    const prevBtn = document.createElement("button");
-    prevBtn.className = "nav-arrow";
-    prevBtn.textContent = "◀";
-    prevBtn.disabled = !prevId;
-    prevBtn.title = "Previous level";
-    prevBtn.addEventListener("click", function () {
-      if (prevId) { SoundFX.nav(); loadLevel(prevId); }
-    });
-
-    const mapBtn = document.createElement("button");
-    mapBtn.className = "nav-pill" + (state.mapOpen ? " open" : "");
-    mapBtn.textContent = (chrome ? chrome.levelLabel : "Level") + " " + (modIdx + 1) + " / " + modLevels.length + " · " + "★".repeat(level.difficulty) + (state.mapOpen ? " ▲" : " ▼");
-    mapBtn.title = "Open level map";
-    mapBtn.addEventListener("click", function () {
-      state.mapOpen = !state.mapOpen;
-      SoundFX.drawer();
-      if (state.mapOpen) triggerAnim("drawer_open", "map");
-      render();
-    });
-
-    const nextIdTop = neighborLevelId(level, 1);
-    const nextBtnTop = document.createElement("button");
-    nextBtnTop.className = "nav-arrow";
-    nextBtnTop.textContent = "▶";
-    nextBtnTop.disabled = !nextIdTop;
-    nextBtnTop.title = "Next level";
-    nextBtnTop.addEventListener("click", function () {
-      if (nextIdTop) { SoundFX.nav(); loadLevel(nextIdTop); }
-    });
-
-    navCtrl.appendChild(prevBtn);
-    navCtrl.appendChild(mapBtn);
-    navCtrl.appendChild(nextBtnTop);
-    navRow.appendChild(navCtrl);
-
-    const progBadge = document.createElement("div");
-    progBadge.className = "progress-badge";
-    progBadge.textContent = "✓ " + doneInMod + " / " + modLevels.length;
-    navRow.appendChild(progBadge);
-    root.appendChild(navRow);
-
-    // 2b. Collapsible 5-tier Level Map
-    const mapCard = document.createElement("div");
-    mapCard.className = "level-map" + (anim && anim.type === "drawer_open" && anim.key === "map" ? " drawer-enter" : "");
-    mapCard.hidden = !state.mapOpen;
-    [1, 2, 3, 4, 5].forEach(function (tier) {
-      const tierLevels = modLevels.filter(function (l) { return l.difficulty === tier; });
-      if (!tierLevels.length) return;
-      const tRow = document.createElement("div");
-      tRow.className = "tier-row";
-      const tLbl = document.createElement("div");
-      tLbl.className = "tier-label";
-      tLbl.textContent = "★".repeat(tier) + "  " + activeTierNames[tier];
-      tRow.appendChild(tLbl);
-
-      const grid = document.createElement("div");
-      grid.className = "tier-grid";
-      tierLevels.forEach(function (l) {
-        const tile = document.createElement("button");
-        const isDone = doneSet.has(l.id);
-        tile.className = "map-tile" + (l.id === level.id ? " active" : isDone ? " done" : "");
-        tile.textContent = isDone && l.id !== level.id ? "✓" + l.short_title : l.short_title;
-        tile.title = l.title;
-        tile.addEventListener("click", function () {
-          SoundFX.nav();
-          loadLevel(l.id, true);
-        });
-        grid.appendChild(tile);
+    if (isProcMod) {
+      const modSolvedCount = solvedLog.filter(function (e) { return e.module === state.moduleId; }).length;
+      const logBtn = document.createElement("button");
+      logBtn.type = "button";
+      logBtn.className = "nav-pill" + (state.logOpen ? " open" : "");
+      logBtn.textContent = "📜 Solved Log (" + modSolvedCount + ")" + (state.logOpen ? " ▲" : " ▼");
+      logBtn.addEventListener("click", function () {
+        state.logOpen = !state.logOpen;
+        SoundFX.drawer();
+        if (state.logOpen) triggerAnim("drawer_open", "log");
+        render();
       });
-      tRow.appendChild(grid);
-      mapCard.appendChild(tRow);
-    });
-    root.appendChild(mapCard);
+      navRow.appendChild(logBtn);
+
+      const modeBadge = document.createElement("div");
+      modeBadge.className = "progress-badge" + (state.replayingFromLog ? " replay-badge" : "");
+      if (state.replayingFromLog) {
+        modeBadge.textContent = "📜 Replaying solved";
+      } else {
+        const nextRew = getNextStarReward(state.moduleId, level.difficulty);
+        modeBadge.textContent = "🎲 +" + nextRew + "⭐ this puzzle";
+      }
+      navRow.appendChild(modeBadge);
+      root.appendChild(navRow);
+
+      if (state.logOpen) {
+        root.appendChild(renderLogDrawer(anim));
+      }
+    } else {
+      const navCtrl = document.createElement("div");
+      navCtrl.className = "nav-controls";
+
+      const prevId = neighborLevelId(level, -1);
+      const prevBtn = document.createElement("button");
+      prevBtn.className = "nav-arrow";
+      prevBtn.textContent = "◀";
+      prevBtn.disabled = !prevId;
+      prevBtn.title = "Previous level";
+      prevBtn.addEventListener("click", function () {
+        if (prevId) { SoundFX.nav(); loadLevel(prevId); }
+      });
+
+      const mapBtn = document.createElement("button");
+      mapBtn.className = "nav-pill" + (state.mapOpen ? " open" : "");
+      mapBtn.textContent = (chrome ? chrome.levelLabel : "Level") + " " + (modIdx + 1) + " / " + modLevels.length + " · " + "★".repeat(level.difficulty) + (state.mapOpen ? " ▲" : " ▼");
+      mapBtn.title = "Open level map";
+      mapBtn.addEventListener("click", function () {
+        state.mapOpen = !state.mapOpen;
+        SoundFX.drawer();
+        if (state.mapOpen) triggerAnim("drawer_open", "map");
+        render();
+      });
+
+      const nextIdTop = neighborLevelId(level, 1);
+      const nextBtnTop = document.createElement("button");
+      nextBtnTop.className = "nav-arrow";
+      nextBtnTop.textContent = "▶";
+      nextBtnTop.disabled = !nextIdTop;
+      nextBtnTop.title = "Next level";
+      nextBtnTop.addEventListener("click", function () {
+        if (nextIdTop) { SoundFX.nav(); loadLevel(nextIdTop); }
+      });
+
+      navCtrl.appendChild(prevBtn);
+      navCtrl.appendChild(mapBtn);
+      navCtrl.appendChild(nextBtnTop);
+      navRow.appendChild(navCtrl);
+
+      const progBadge = document.createElement("div");
+      progBadge.className = "progress-badge";
+      progBadge.textContent = "✓ " + doneInMod + " / " + modLevels.length;
+      navRow.appendChild(progBadge);
+      root.appendChild(navRow);
+
+      // 2b. Collapsible 5-tier Level Map (Reading modules)
+      const mapCard = document.createElement("div");
+      mapCard.className = "level-map" + (anim && anim.type === "drawer_open" && anim.key === "map" ? " drawer-enter" : "");
+      mapCard.hidden = !state.mapOpen;
+      [1, 2, 3, 4, 5].forEach(function (tier) {
+        const tierLevels = modLevels.filter(function (l) { return l.difficulty === tier; });
+        if (!tierLevels.length) return;
+        const tRow = document.createElement("div");
+        tRow.className = "tier-row";
+        const tLbl = document.createElement("div");
+        tLbl.className = "tier-label";
+        tLbl.textContent = "★".repeat(tier) + "  " + activeTierNames[tier];
+        tRow.appendChild(tLbl);
+
+        const grid = document.createElement("div");
+        grid.className = "tier-grid";
+        tierLevels.forEach(function (l) {
+          const tile = document.createElement("button");
+          const isDone = doneSet.has(l.id);
+          tile.className = "map-tile" + (l.id === level.id ? " active" : isDone ? " done" : "");
+          tile.textContent = isDone && l.id !== level.id ? "✓" + l.short_title : l.short_title;
+          tile.title = l.title;
+          tile.addEventListener("click", function () {
+            SoundFX.nav();
+            loadLevel(l.id, true);
+          });
+          grid.appendChild(tile);
+        });
+        tRow.appendChild(grid);
+        mapCard.appendChild(tRow);
+      });
+      root.appendChild(mapCard);
+    }
 
     // 2c. Collapsible Word Discovery Vault (Reading modules)
     if (isReading && state.vaultOpen && RUI && RUI.renderVaultDrawer) {
@@ -3189,6 +3745,10 @@
     prompt.appendChild(av);
     prompt.appendChild(pBody);
     root.appendChild(prompt);
+
+    if (isProcMod) {
+      root.appendChild(renderGenBar(state.moduleId, level));
+    }
 
     // 5. Main interactive SVG board
     const showSolved = level.family === "robot"
@@ -3367,22 +3927,70 @@
     if (showSolved) {
       const sb = document.createElement("div");
       sb.className = "solved-banner";
+      const sLeft = document.createElement("div");
+      sLeft.className = "sb-left";
       const sTxt = document.createElement("span");
       sTxt.textContent = "🎉 " + facts.reason;
-      sb.appendChild(sTxt);
+      sLeft.appendChild(sTxt);
 
-      const nId = neighborLevelId(level, 1);
-      if (nId) {
-        const nBtn = document.createElement("button");
-        nBtn.className = "next-btn next-pulse";
-        nBtn.textContent = chrome ? chrome.next : "Next →";
-        nBtn.addEventListener("click", function () {
-          SoundFX.nav();
-          loadLevel(nId);
-        });
-        sb.appendChild(nBtn);
+      if (state.lastEarnedStars > 0) {
+        const ePill = document.createElement("span");
+        ePill.className = "earned-pill";
+        ePill.textContent = "+" + state.lastEarnedStars + " ⭐";
+        sLeft.appendChild(ePill);
+      } else if (state.replayingFromLog) {
+        const rPill = document.createElement("span");
+        rPill.className = "earned-pill replay";
+        rPill.textContent = "✓ Practice";
+        sLeft.appendChild(rPill);
       }
+      sb.appendChild(sLeft);
+
+      const sBtns = document.createElement("div");
+      sBtns.className = "sb-btns";
+      if (isProcMod) {
+        const sameRew = getNextStarReward(state.moduleId, level.difficulty);
+        const anotherBtn = document.createElement("button");
+        anotherBtn.className = "next-btn next-pulse";
+        anotherBtn.textContent = "🎲 Another! (+" + sameRew + "⭐)";
+        anotherBtn.addEventListener("click", function () {
+          startProcedural(state.moduleId);
+        });
+        sBtns.appendChild(anotherBtn);
+
+        if (level.difficulty < 5) {
+          const nextT = Math.min(5, level.difficulty + 1);
+          const hardRew = getNextStarReward(state.moduleId, nextT);
+          const harderBtn = document.createElement("button");
+          harderBtn.className = "next-btn harder-btn";
+          harderBtn.textContent = "⬆ " + "★".repeat(nextT) + " (+" + hardRew + "⭐)";
+          harderBtn.addEventListener("click", function () {
+            startProcedural(state.moduleId, { tier: nextT });
+          });
+          sBtns.appendChild(harderBtn);
+        }
+      } else {
+        const nId = neighborLevelId(level, 1);
+        if (nId) {
+          const nBtn = document.createElement("button");
+          nBtn.className = "next-btn next-pulse";
+          nBtn.textContent = chrome ? chrome.next : "Next →";
+          nBtn.addEventListener("click", function () {
+            SoundFX.nav();
+            loadLevel(nId);
+          });
+          sBtns.appendChild(nBtn);
+        }
+      }
+      sb.appendChild(sBtns);
       bCard.appendChild(sb);
+
+      if (state.justHitGoal) {
+        const gb = document.createElement("div");
+        gb.className = "goal-banner";
+        gb.textContent = "🌟 Session goal complete! (" + session.stars + " / " + session.goal + " ★) Awesome focus today!";
+        bCard.appendChild(gb);
+      }
     }
 
     // Bottom status chips + controls
@@ -3439,7 +4047,18 @@
     resBtn.disabled = state.replayActive;
     resBtn.addEventListener("click", function () {
       SoundFX.reset();
-      loadLevel(level.id);
+      if (level.procedural) {
+        stopTimers();
+        clearConfetti();
+        state.data = E.createInitialData(level);
+        state.history = [clone(state.data)];
+        state.selectedSudokuCell = null;
+        state.lastSolvedLevelId = null;
+        triggerAnim("level_enter");
+        render();
+      } else {
+        loadLevel(level.id);
+      }
     });
     actions.appendChild(resBtn);
 
@@ -3450,7 +4069,7 @@
 
   // Optional laptop keyboard input for Sudoku levels
   window.addEventListener("keydown", function (ev) {
-    const level = E.getLevelById(state.levelId);
+    const level = getActiveLevel();
     if (!level || level.family !== "sudoku" || !state.selectedSudokuCell || state.replayActive) return;
     if (ev.key === "Backspace" || ev.key === "Delete") {
       ev.preventDefault();
@@ -3473,9 +4092,13 @@
     }
   });
 
-  // Boot at first unsolved level (default m01) and check local neural TTS
+  // Boot directly into an endless procedural Matchsticks puzzle and check neural TTS
   VoiceBox.init();
-  const initialList = E.getLevelsForModule("matchsticks");
-  const firstUnsolved = initialList.find(function (l) { return !doneSet.has(l.id); });
-  loadLevel((firstUnsolved || initialList[0]).id);
+  if (PG && PG.isProceduralModule("matchsticks")) {
+    startProcedural("matchsticks");
+  } else {
+    const initialList = E.getLevelsForModule("matchsticks");
+    const firstUnsolved = initialList.find(function (l) { return !doneSet.has(l.id); });
+    loadLevel((firstUnsolved || initialList[0]).id);
+  }
 })();

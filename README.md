@@ -5,7 +5,9 @@ Built with pure Python stdlib + Vanilla HTML/CSS/JS — **zero ads, zero account
 
 ## Highlights
 
-- **350 mathematically & pedagogically verified levels** across **7 modules** and 5 difficulty tiers (10 levels per tier)
+- **Endless procedural logic puzzles** generated & mathematically verified on the fly across **all 5 logic modules** (`Matchsticks`, `Mirrors`, `Scales`, `Sudoku`, `Lightbot`) — play as many fresh puzzles as you want at any difficulty tier (`★`–`★★★★★`)
+- **Research-backed Session Star Goal** (`⭐ X / 15` in the top corner) with whole-star diminishing returns per `(module, tier)` segment (floor `+1⭐`) to gently encourage topic variety and comfortable challenge — plus a persistent **Solved Log (`📜`)** to revisit any solved puzzle
+- **Structured bilingual reading tracks** (`50` verified levels each for `Reading EN` & `Reading RU`)
 - **Local Dual-Language Neural TTS** (optional 1-command install via `setup_tts.py`):
   - **English:** Kokoro-82M ONNX (`owl`, `clumsy`, `clear` voices)
   - **Russian:** Kokoro-RU 82M ONNX (`zaakirio/kokoro-ru`: studio actors `sveta`, `masha`, `dima` with RUAccent + akanye + explicit `+` stress), with automatic Silero v4 / Piper fallback
