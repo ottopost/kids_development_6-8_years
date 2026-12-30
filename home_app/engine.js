@@ -20,6 +20,8 @@
     { id: "scales", icon: "⚖️", title: "Scales" },
     { id: "sudoku", icon: "🧩", title: "Sudoku" },
     { id: "robot", icon: "🤖", title: "Lightbot" },
+    { id: "reading_en", icon: "🔤", title: "Reading EN" },
+    { id: "reading_ru", icon: "📖", title: "Reading RU" },
   ];
 
   function makeFullGridEdges(cols, rows, allowDiag) {
@@ -261,7 +263,15 @@
   }
 
   function getDataBank() {
-    return global.HOME_LEVELS || { matchsticks: [], symmetry: [], scales: [], sudoku: [], robot: [] };
+    return global.HOME_LEVELS || {
+      matchsticks: [],
+      symmetry: [],
+      scales: [],
+      sudoku: [],
+      robot: [],
+      reading_en: [],
+      reading_ru: [],
+    };
   }
 
   function getLevelsForModule(moduleId) {
@@ -317,6 +327,25 @@
     }
     if (level.family === "sudoku") return { grid: clone(level.given) };
     if (level.family === "robot") return { program: level.initial_program.slice() };
+    if (level.family === "reading_ru") {
+      const k = level.kind;
+      if (k === "ru_letter_hunt") return { chosen: null, wrong: [] };
+      if (k === "ru_syllable_build") return { slots: level.target_syllables.map(function () { return null; }) };
+      if (k === "ru_word_match") return { chosen_art: null, revealed: false };
+      if (k === "ru_word_chain") return { letters: level.start_word.split(""), active_index: level.focus_index };
+      if (k === "ru_clumsy_fix") return { chosen_word: null };
+      if (k === "ru_stress_hunt") return { stress_index: null };
+      if (k === "ru_read_do") return { placed: {} };
+    }
+    if (level.family === "reading_en") {
+      const k = level.kind;
+      if (k === "en_sound_blend") return { chosen_art: null, blended: false, slider: -1 };
+      if (k === "en_magic_e") return { has_e: level.action !== "add_e" };
+      if (k === "en_pattern_build") return { chosen: null };
+      if (k === "en_heart_words") return { chosen: null };
+      if (k === "en_clumsy_fix") return { chosen_word: null };
+      if (k === "en_read_do") return { placed: {} };
+    }
     return {};
   }
 
@@ -755,12 +784,146 @@
     };
   }
 
+  function analyzeReadDo(level, data, lang) {
+    const placed = (data && data.placed) || {};
+    const req = level.required || {};
+    const reqKeys = Object.keys(req);
+    let right = 0;
+    reqKeys.forEach(function (itemId) {
+      if (placed[itemId] === req[itemId]) right++;
+    });
+    let extraWrong = 0;
+    Object.keys(placed).forEach(function (itemId) {
+      if (placed[itemId] && !Object.prototype.hasOwnProperty.call(req, itemId)) extraWrong++;
+    });
+    const solved = right === reqKeys.length && extraWrong === 0;
+    const isRu = lang === "ru";
+    return {
+      family: "reading_" + lang,
+      kind: level.kind,
+      checks: [
+        { label: (isRu ? "OK: " : "Placed: ") + right + "/" + reqKeys.length, ok: right === reqKeys.length },
+        { label: (isRu ? "Extra: " : "Extra: ") + extraWrong, ok: extraWrong === 0 },
+      ],
+      solved: solved,
+      reason: isRu
+        ? (solved ? "All placed right!" : "Re-read and check every spot.")
+        : (solved ? "Awesome! You acted out the story perfectly!" : "Re-read the story carefully and check every spot."),
+    };
+  }
+
+  function analyzeReadingRu(level, data) {
+    const k = level.kind;
+    if (k === "ru_letter_hunt") {
+      const ok = data.chosen === level.answer;
+      return {
+        family: "reading_ru", kind: k, solved: ok,
+        checks: [{ label: ok ? "OK!" : "?", ok: ok }],
+        reason: ok ? level.word : "",
+      };
+    }
+    if (k === "ru_syllable_build") {
+      const slots = data.slots || [];
+      const target = level.target_syllables || [];
+      const filled = slots.filter(function (s) { return !!s; }).length;
+      const ok = slots.length === target.length && target.every(function (t, i) { return slots[i] === t; });
+      return {
+        family: "reading_ru", kind: k, solved: ok,
+        checks: [{ label: filled + "/" + target.length, ok: filled === target.length }, { label: ok ? "OK!" : "...", ok: ok }],
+        reason: ok ? level.word : "",
+      };
+    }
+    if (k === "ru_word_match") {
+      const ok = data.chosen_art === level.answer_art;
+      return {
+        family: "reading_ru", kind: k, solved: ok,
+        checks: [{ label: ok ? "OK!" : "?", ok: ok }],
+        reason: ok ? level.display_word : "",
+      };
+    }
+    if (k === "ru_word_chain") {
+      const cur = (data.letters || level.start_word.split("")).join("");
+      const ok = cur === level.target_word;
+      return {
+        family: "reading_ru", kind: k, current_word: cur, solved: ok,
+        checks: [{ label: ok ? cur : cur + " -> " + level.target_word, ok: ok }],
+        reason: ok ? level.start_word + " -> " + level.target_word : "",
+      };
+    }
+    if (k === "ru_clumsy_fix") {
+      const ok = data.chosen_word === level.answer;
+      return {
+        family: "reading_ru", kind: k, solved: ok,
+        checks: [{ label: ok ? "OK!" : "?", ok: ok }],
+        reason: ok ? level.answer : "",
+      };
+    }
+    if (k === "ru_stress_hunt") {
+      const ok = data.stress_index === level.target_vowel_index;
+      return {
+        family: "reading_ru", kind: k, solved: ok,
+        checks: [{ label: ok ? "OK!" : "?", ok: ok }],
+        reason: ok ? level.word : "",
+      };
+    }
+    if (k === "ru_read_do") return analyzeReadDo(level, data, "ru");
+    return { family: "reading_ru", kind: k, checks: [], solved: false, reason: "" };
+  }
+
+  function analyzeReadingEn(level, data) {
+    const k = level.kind;
+    if (k === "en_sound_blend") {
+      const ok = data.chosen_art === level.answer_art;
+      return {
+        family: "reading_en", kind: k, solved: ok,
+        checks: [{ label: ok ? "Matched!" : "Blend & choose", ok: ok }],
+        reason: ok ? "Awesome! You blended " + level.word + "!" : "Slide across the sound buttons and try again.",
+      };
+    }
+    if (k === "en_magic_e") {
+      const ok = level.action === "add_e" ? !!data.has_e : !data.has_e;
+      return {
+        family: "reading_en", kind: k, solved: ok,
+        checks: [{ label: ok ? "Magic E set!" : (level.action === "add_e" ? "Add Magic E" : "Remove Magic E"), ok: ok }],
+        reason: ok ? "Sparkle! You made " + level.target_word + "!" : "Try dragging the glowing 'e' wand!",
+      };
+    }
+    if (k === "en_pattern_build") {
+      const ok = data.chosen === level.answer;
+      return {
+        family: "reading_en", kind: k, solved: ok,
+        checks: [{ label: ok ? "Team matched!" : "Pick vowel team", ok: ok }],
+        reason: ok ? "Brilliant! You built " + level.word + "!" : "Listen to the vowel sound in the middle.",
+      };
+    }
+    if (k === "en_heart_words") {
+      const ok = data.chosen === level.answer;
+      return {
+        family: "reading_en", kind: k, solved: ok,
+        checks: [{ label: ok ? "Heart word built!" : "Fill tricky part", ok: ok }],
+        reason: ok ? "You mastered '" + level.word + "'!" : "Look for the tricky heart letters.",
+      };
+    }
+    if (k === "en_clumsy_fix") {
+      const ok = data.chosen_word === level.answer;
+      return {
+        family: "reading_en", kind: k, solved: ok,
+        checks: [{ label: ok ? "Bug fixed!" : "Fix bot's word", ok: ok }],
+        reason: ok ? "Nice catch! It's '" + level.answer + "'!" : "Read the whole sentence carefully.",
+      };
+    }
+    if (k === "en_read_do") return analyzeReadDo(level, data, "en");
+    return { family: "reading_en", kind: k, checks: [], solved: false, reason: "" };
+  }
+
   function analyze(level, data) {
     if (level.family === "matchsticks") return analyzeMatchsticks(level, data);
     if (level.family === "symmetry") return analyzeSymmetry(level, data);
     if (level.family === "scales") return analyzeScales(level, data);
     if (level.family === "sudoku") return analyzeSudoku(level, data);
     if (level.family === "robot") return analyzeRobot(level, data);
+    if (level.family === "reading_ru") return analyzeReadingRu(level, data);
+    if (level.family === "reading_en") return analyzeReadingEn(level, data);
     return { solved: false, checks: [], reason: "" };
   }
 

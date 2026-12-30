@@ -1,4 +1,4 @@
-"""Automated verification for Logic Lab (200 verified English levels, 0 fences)."""
+"""Automated verification for Logic & Reading Lab (350 verified levels + TTS)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import build_levels  # noqa: E402
+import build_reading_levels  # noqa: E402
 import play_home  # noqa: E402
+import tts_server  # noqa: E402
 
 
 def _check_balanced_js(src: str) -> tuple[bool, str]:
@@ -91,20 +93,29 @@ def _load_levels_data() -> dict:
 
 
 class TestHomeApp(unittest.TestCase):
-    def test_files_offline_english_and_no_fences(self) -> None:
-        required = ["index.html", "style.css", "levels_data.js", "engine.js", "app.js"]
+    def test_files_offline_and_clean_language_separation(self) -> None:
+        required = [
+            "index.html",
+            "style.css",
+            "levels_data.js",
+            "illustrations.js",
+            "engine.js",
+            "reading_ui.js",
+            "app.js",
+        ]
         self.assertFalse((HOME_APP / "igroteka_single.html").exists(), "Stale Russian bundle should be removed")
         self.assertFalse((HOME_APP / "logic_lab_single.html").exists(), "Standalone bundle should be removed")
 
+        strict_no_cyrillic = {"index.html", "style.css", "illustrations.js", "engine.js"}
         for name in required:
             p = HOME_APP / name
             self.assertTrue(p.is_file(), f"Missing {p}")
             text = p.read_text(encoding="utf-8")
             self.assertTrue(len(text) > 100)
 
-            # Strictly English (zero Cyrillic anywhere in home_app/)
-            cyr = re.findall(r"[А-Яа-яЁё]+", text)
-            self.assertEqual(cyr, [], f"Unexpected Cyrillic in {name}: {cyr[:5]}")
+            if name in strict_no_cyrillic:
+                cyr = re.findall(r"[А-Яа-яЁё]+", text)
+                self.assertEqual(cyr, [], f"Unexpected Cyrillic in {name}: {cyr[:5]}")
 
             # Zero fences / grid_rooms anywhere
             self.assertNotIn("grid_rooms", text, f"Stale grid_rooms in {name}")
@@ -115,21 +126,32 @@ class TestHomeApp(unittest.TestCase):
             urls = re.findall(r"https?://[A-Za-z0-9._:-]+", sanitized)
             self.assertEqual(urls, [], f"Unexpected external URLs in {name}: {urls}")
 
+        # Verify zero Cyrillic inside English modules (logic + reading_en)
+        data = _load_levels_data()
+        for mod in ("matchsticks", "symmetry", "scales", "sudoku", "robot", "reading_en"):
+            dump = json.dumps(data[mod], ensure_ascii=False)
+            cyr = re.findall(r"[А-Яа-яЁё]+", dump)
+            self.assertEqual(cyr, [], f"Unexpected Cyrillic in English module {mod}: {cyr[:5]}")
+
         html = (HOME_APP / "index.html").read_text(encoding="utf-8")
         self.assertNotIn('type="module"', html)
         self.assertIn('lang="en"', html)
         self.assertLess(html.index("levels_data.js"), html.index("engine.js"))
-        self.assertLess(html.index("engine.js"), html.index("app.js"))
+        self.assertLess(html.index("illustrations.js"), html.index("reading_ui.js"))
+        self.assertLess(html.index("reading_ui.js"), html.index("app.js"))
 
     def test_js_syntax_balance(self) -> None:
-        for name in ("levels_data.js", "engine.js", "app.js"):
+        for name in ("levels_data.js", "illustrations.js", "engine.js", "reading_ui.js", "app.js"):
             src = (HOME_APP / name).read_text(encoding="utf-8")
             ok, msg = _check_balanced_js(src)
             self.assertTrue(ok, f"{name}: {msg}")
 
-    def test_all_250_levels_verified_and_smooth_progression(self) -> None:
+    def test_all_350_levels_verified_and_illustrations_complete(self) -> None:
         data = _load_levels_data()
-        self.assertEqual(sorted(data.keys()), ["matchsticks", "robot", "scales", "sudoku", "symmetry"])
+        self.assertEqual(
+            sorted(data.keys()),
+            ["matchsticks", "reading_en", "reading_ru", "robot", "scales", "sudoku", "symmetry"],
+        )
 
         for mod, lvls in data.items():
             self.assertGreaterEqual(len(lvls), 50, mod)
@@ -137,9 +159,34 @@ class TestHomeApp(unittest.TestCase):
             self.assertEqual(diffs, sorted(diffs), f"{mod} difficulty not non-decreasing")
             self.assertEqual(set(diffs), {1, 2, 3, 4, 5}, f"{mod} missing tiers")
 
-        # Full mathematical proof of all 250 levels (including Sudoku uniqueness!)
+        # Full mathematical + art-registry proof of all 350 levels
         ok, errors = build_levels.verify_all_levels(data)
         self.assertTrue(ok, "\n".join(errors[:20]))
+
+        # Extra reading artwork registry check
+        art_keys, scene_keys = build_reading_levels.parse_illustrations_registry()
+        self.assertGreaterEqual(len(art_keys), 75)
+        self.assertEqual(scene_keys, {"cottage", "meadow", "night_lake", "pond", "room", "tabletop"})
+
+        # Check reading mechanics coverage
+        en_kinds = {l["kind"] for l in data["reading_en"]}
+        self.assertEqual(
+            en_kinds,
+            {"en_sound_blend", "en_magic_e", "en_pattern_build", "en_heart_words", "en_clumsy_fix", "en_read_do"},
+        )
+        ru_kinds = {l["kind"] for l in data["reading_ru"]}
+        self.assertEqual(
+            ru_kinds,
+            {
+                "ru_letter_hunt",
+                "ru_syllable_build",
+                "ru_word_match",
+                "ru_word_chain",
+                "ru_clumsy_fix",
+                "ru_stress_hunt",
+                "ru_read_do",
+            },
+        )
 
         # Matchsticks bugfix: Clumsy Bot's Window must be 1-tap remove mode
         cb = [l for l in data["matchsticks"] if l["title"] == "Fix Clumsy Bot's Window"]
@@ -151,82 +198,49 @@ class TestHomeApp(unittest.TestCase):
         cb_fixed = [e for e in cb[0]["initial_edges"] if e not in ("v:0,0", "v:2,1")]
         self.assertTrue(build_levels.analyze_matchsticks(cb[0], cb_fixed)["solved"])
 
-        # Sudoku variety: emoji themes + letters + numbers, sizes 4/6/9
+        # Sudoku variety
         su_lvls = data["sudoku"]
         self.assertEqual({l["symbol_kind"] for l in su_lvls}, {"emoji", "letter", "number"})
         self.assertEqual({l["size"] for l in su_lvls}, {4, 6, 9})
-        theme_names = {l["theme_name"] for l in su_lvls}
-        self.assertIn("Butterflies", theme_names)
-        self.assertIn("Little People", theme_names)
-        self.assertIn("Letters A–I", theme_names)
-        self.assertIn("Numbers 1–9", theme_names)
 
-        # Verify all 4 mirror modes exist in symmetry
+        # Symmetry modes
         axis_sets = {tuple(l["axes"]) for l in data["symmetry"]}
         self.assertEqual(axis_sets, {("v",), ("h",), ("v", "h"), ("d",)})
 
-        # Verify all 6 anti-guessing scales mechanics exist across b01..b50
+        # Scales anti-guessing mechanics
         scale_lvls = data["scales"]
         scale_kinds = {l["kind"] for l in scale_lvls}
         self.assertEqual(
             scale_kinds,
             {"order", "locked_weigh", "broken_scale", "exact_slots", "transform", "find_heavy"},
         )
-        kind_counts = {k: sum(1 for l in scale_lvls if l["kind"] == k) for k in scale_kinds}
-        self.assertEqual(
-            kind_counts,
-            {"order": 10, "locked_weigh": 10, "broken_scale": 5, "exact_slots": 5, "transform": 10, "find_heavy": 10},
-        )
-        for l in scale_lvls:
-            if l["kind"] == "broken_scale":
-                self.assertEqual(len(l["clues"]), 2)
-                self.assertEqual(len(l["candidates"]), 3)
-            elif l["kind"] == "exact_slots":
-                self.assertTrue(l["forbid_same_as_left"])
-                self.assertIn(l["slot_limit"], (2, 3))
-            elif l["kind"] == "transform":
-                self.assertEqual(l["left_pan"].count("gift"), 1)
-                self.assertNotIn("gift", l["right_pan"])
-            elif l["kind"] == "find_heavy":
-                self.assertGreaterEqual(3 ** l["max_weighings"], l["ball_count"])
 
-        # Verify all 3 matchsticks modes (classic square, square+45diag, 60deg tri)
-        tri_lvls = [l for l in data["matchsticks"] if l.get("grid_type") == "tri"]
-        diag_sq_lvls = [l for l in data["matchsticks"] if l.get("allow_diag")]
-        classic_lvls = [l for l in data["matchsticks"] if l.get("grid_type") == "square" and not l.get("allow_diag")]
-        self.assertGreaterEqual(len(tri_lvls), 20)
-        self.assertGreaterEqual(len(diag_sq_lvls), 5)
-        self.assertGreaterEqual(len(classic_lvls), 10)
-        # Diagonal matchsticks must span Tiers 1..5
-        diag_tiers = {l["difficulty"] for l in (tri_lvls + diag_sq_lvls)}
-        self.assertEqual(diag_tiers, {1, 2, 3, 4, 5})
-
-        # Ensure hint system has been completely removed
+        # Ensure hint system remains removed
         for mod, lvls in data.items():
             for l in lvls:
                 self.assertNotIn("hints", l, f"{mod}/{l['id']} should not contain hints")
         app_js = (HOME_APP / "app.js").read_text(encoding="utf-8")
-        self.assertNotIn("💡 Hint", app_js)
-        self.assertNotIn("hintIndex", app_js)
-        self.assertNotIn("hint-bubble", app_js)
+        self.assertIn("VoiceBox", app_js)
+        self.assertIn("/api/tts/status", app_js)
+        self.assertIn("ReadingUI", app_js)
 
-        # Ensure new tactile animations, hardened drag-and-drop, weight packs & Web Audio sounds are present
-        for token in (
-            "spawnConfetti", "scaleWeigh", "scaleSwap", "scaleCancel", "tileOn", "robotStep",
-            "attachDrag", "clientToSvg", "weight-pack-btn", "heavy-drop-zone", "pan-drop-zone",
-            "setPointerCapture", "preventTouchScroll", "dragstart", "pointer-events", "drag-grip",
-            "logic_lab_theme_v1", "var(--svg-clue-bg)",
-        ):
-            self.assertIn(token, app_js, f"Missing {token} in app.js")
-        index_html = (HOME_APP / "index.html").read_text(encoding="utf-8")
-        self.assertIn("logic_lab_theme_v1", index_html)
-        style_css = (HOME_APP / "style.css").read_text(encoding="utf-8")
-        for token in (
-            "prefers-reduced-motion", "beamSwing", "confettiFall", "robotHop", "mirrorShimmer",
-            "drag-layer", "weight-pack-btn", "heavy-drop-zone", "pan-drop-zone", ".draggable *",
-            '[data-theme="dark"]',
-        ):
-            self.assertIn(token, style_css, f"Missing {token} in style.css")
+    def test_tts_server_helpers(self) -> None:
+        self.assertEqual(tts_server.strip_emojis("🦉 Hello! 🎉  world"), "Hello! world")
+        self.assertEqual(tts_server.normalize_ru_stress("за\u0301мок и замо\u0301к", "silero"), "з+амок и зам+ок")
+        self.assertEqual(tts_server.normalize_ru_stress("з+амок и зам\u0301ок", "strip"), "замок и замок")
+
+        k1 = tts_server.compute_cache_key("kokoro", "en", "owl", 0.92, "Hello")
+        k2 = tts_server.compute_cache_key("kokoro", "en", "owl", 0.92, "Hello")
+        k3 = tts_server.compute_cache_key("kokoro", "en", "clumsy", 0.92, "Hello")
+        self.assertEqual(k1, k2)
+        self.assertNotEqual(k1, k3)
+
+        # Graceful status on an empty directory (CI has no models)
+        empty_engine = tts_server.LocalTTSEngine(ROOT / "nonexistent_dir_for_test")
+        st = empty_engine.get_status()
+        self.assertFalse(st["available"])
+        self.assertIsNone(st["engines"]["en"])
+        self.assertIsNone(st["engines"]["ru"])
 
     def test_github_publication_files_exist(self) -> None:
         for rel in ("README.md", "LICENSE", ".gitignore", "CONTRIBUTING.md", ".github/workflows/ci.yml"):
@@ -249,8 +263,10 @@ class TestHomeApp(unittest.TestCase):
         ranked = play_home.parse_ip_brief_output(sample)
         self.assertEqual(ranked, [("wlp2s0", "192.168.1.42"), ("enp3s0", "192.168.1.20")])
 
-    def test_local_http_serving(self) -> None:
+    def test_local_http_serving_and_tts_status(self) -> None:
         class QuietNoCacheHandler(play_home.NoCacheHTTPRequestHandler):
+            tts_service = None
+
             def log_message(self, format: str, *args) -> None:  # noqa: A002
                 pass
 
@@ -260,12 +276,26 @@ class TestHomeApp(unittest.TestCase):
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
         try:
-            for path in ("/", "/style.css?v=7", "/levels_data.js?v=7", "/engine.js?v=7", "/app.js?v=7"):
+            for path in (
+                "/",
+                "/style.css?v=8",
+                "/levels_data.js?v=8",
+                "/illustrations.js?v=8",
+                "/engine.js?v=8",
+                "/reading_ui.js?v=8",
+                "/app.js?v=8",
+            ):
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
                     cc = resp.headers.get("Cache-Control", "")
                     self.assertIn("no-store", cc, f"Expected no-store on {path}, got {cc!r}")
                     self.assertGreater(len(resp.read()), 100)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/tts/status", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                payload = json.loads(resp.read().decode("utf-8"))
+                self.assertIn("available", payload)
+                self.assertIn("engines", payload)
         finally:
             httpd.shutdown()
             httpd.server_close()

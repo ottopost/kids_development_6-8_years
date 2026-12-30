@@ -15,3 +15,8 @@ Thumbs.db
 # Generated optional bundles & logs
 home_app/*_single.html
 *.log
+
+# Local neural TTS runtime & cache
+.tts_venv/
+.tts_models/
+.tts_cache/

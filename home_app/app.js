@@ -227,15 +227,104 @@
     },
   };
 
-  function speakEn(text) {
-    if (!("speechSynthesis" in window) || !text) return;
-    try {
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = "en-US";
-      u.rate = 0.94;
-      window.speechSynthesis.speak(u);
-    } catch (_) {}
+  // -------------------------------------------------------------------
+  // Dual-language VoiceBox: Local Neural TTS (/api/tts) with graceful fallback
+  // -------------------------------------------------------------------
+  const VoiceBox = {
+    status: { available: false, engines: { en: null, ru: null } },
+    audio: null,
+    activeEl: null,
+    checkDone: false,
+    init: function () {
+      if (this.checkDone) return;
+      this.checkDone = true;
+      if (typeof fetch !== "function" || location.protocol === "file:") return;
+      fetch("/api/tts/status", { cache: "no-store" })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (st) {
+          if (st && st.engines) {
+            VoiceBox.status = st;
+            render();
+          }
+        })
+        .catch(function () {});
+    },
+    isNeuralReady: function (lang) {
+      const l = lang || "en";
+      return !!(this.status && this.status.engines && this.status.engines[l]);
+    },
+    stop: function () {
+      if (this.audio) {
+        try {
+          this.audio.pause();
+          this.audio.currentTime = 0;
+        } catch (_) {}
+        this.audio = null;
+      }
+      if ("speechSynthesis" in window) {
+        try { window.speechSynthesis.cancel(); } catch (_) {}
+      }
+      if (this.activeEl) {
+        this.activeEl.classList.remove("speaking");
+        this.activeEl = null;
+      }
+    },
+    speakFallback: function (text, lang, elRef) {
+      if (!("speechSynthesis" in window) || !text) return;
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = lang === "ru" ? "ru-RU" : "en-US";
+        u.rate = lang === "ru" ? 0.92 : 0.94;
+        if (elRef) {
+          this.activeEl = elRef;
+          elRef.classList.add("speaking");
+          u.onend = function () { elRef.classList.remove("speaking"); };
+          u.onerror = function () { elRef.classList.remove("speaking"); };
+        }
+        window.speechSynthesis.speak(u);
+      } catch (_) {}
+    },
+    speak: function (text, opts) {
+      if (!text) return;
+      const o = opts || {};
+      const lang = o.lang || "en";
+      const voice = o.voice || "owl";
+      const elRef = o.el || null;
+      this.stop();
+
+      if (this.isNeuralReady(lang) && typeof Audio !== "undefined") {
+        const params = new URLSearchParams({ lang: lang, voice: voice, text: text });
+        if (o.speed) params.set("speed", String(o.speed));
+        const audio = new Audio("/api/tts?" + params.toString());
+        this.audio = audio;
+        if (elRef) {
+          this.activeEl = elRef;
+          elRef.classList.add("speaking");
+        }
+        const clearActive = function () {
+          if (elRef) elRef.classList.remove("speaking");
+          if (VoiceBox.activeEl === elRef) VoiceBox.activeEl = null;
+          if (VoiceBox.audio === audio) VoiceBox.audio = null;
+        };
+        audio.onended = clearActive;
+        audio.onerror = function () {
+          clearActive();
+          VoiceBox.speakFallback(text, lang, elRef);
+        };
+        audio.play().catch(function () {
+          clearActive();
+          VoiceBox.speakFallback(text, lang, elRef);
+        });
+        return;
+      }
+
+      this.speakFallback(text, lang, elRef);
+    },
+  };
+
+  function speakText(text, lang, voice, elRef) {
+    VoiceBox.speak(text, { lang: lang || "en", voice: voice || "owl", el: elRef || null });
   }
 
   // -------------------------------------------------------------------
@@ -260,11 +349,13 @@
     history: [],
     parentOpen: false,
     mapOpen: false,
+    vaultOpen: false,
     selectedStick: null,
     selectedCmdIdx: null,
     selectedSudokuCell: null,
     selectedTransform: null,
     selectedBall: null,
+    selectedReadingItem: null,
     weighTimer: null,
     confettiTimer: null,
     activeDrag: null,
@@ -552,6 +643,7 @@
     state.selectedSudokuCell = null;
     state.selectedTransform = null;
     state.selectedBall = null;
+    state.selectedReadingItem = null;
     state.robotVisual = null;
     state.lastSolvedLevelId = null;
     triggerAnim("level_enter");
@@ -2849,6 +2941,11 @@
       return;
     }
 
+    const isReading = level.family === "reading_en" || level.family === "reading_ru";
+    const levelLang = level.lang || "en";
+    const RUI = window.ReadingUI;
+    const chrome = (RUI && RUI.getLocalizedChrome) ? RUI.getLocalizedChrome(levelLang) : null;
+    const activeTierNames = (chrome && chrome.tierNames) ? chrome.tierNames : TIER_NAMES;
     const modLevels = E.getLevelsForModule(state.moduleId);
     const modIdx = modLevels.findIndex(function (l) { return l.id === level.id; });
     const doneInMod = modLevels.filter(function (l) { return doneSet.has(l.id); }).length;
@@ -2856,7 +2953,8 @@
     const anim = state.anim;
     state.anim = null;
 
-    const facts = E.analyze(level, state.data);
+    const rawFacts = E.analyze(level, state.data);
+    const facts = (isReading && RUI && RUI.localizeFacts) ? RUI.localizeFacts(level, state.data, rawFacts) : rawFacts;
 
     if (level.family !== "robot" && !state.replayActive) {
       maybeCelebrate(level, facts);
@@ -2873,7 +2971,7 @@
     E.MODULES.forEach(function (m) {
       const btn = document.createElement("button");
       btn.className = "mod-tab" + (m.id === state.moduleId ? " active" : "");
-      btn.textContent = m.icon + " " + m.title;
+      btn.textContent = m.icon + " " + (m.id === "reading_ru" && RUI && RUI.getLocalizedChrome ? "Чтение RU" : m.title);
       btn.addEventListener("click", function () {
         const list = E.getLevelsForModule(m.id);
         SoundFX.nav();
@@ -2910,16 +3008,18 @@
     });
 
     const speakBtn = document.createElement("button");
-    speakBtn.className = "icon-btn";
-    speakBtn.title = "Read aloud";
+    const hdReady = VoiceBox.isNeuralReady(levelLang);
+    speakBtn.className = "icon-btn" + (hdReady ? " hd-voice" : "");
+    speakBtn.title = (chrome ? chrome.speakTitle : "Read aloud") + (hdReady ? " (HD Neural)" : "");
     speakBtn.textContent = "🗣️";
     speakBtn.addEventListener("click", function () {
-      speakEn(level.prompt_text);
+      const voiceRole = level.bot_role === "clumsy" ? "clumsy" : "owl";
+      speakText(level.prompt_text, levelLang, voiceRole, speakBtn);
     });
 
     const parentBtn = document.createElement("button");
     parentBtn.className = "icon-btn" + (state.parentOpen ? " on" : "");
-    parentBtn.title = "Parent co-play guide";
+    parentBtn.title = chrome ? chrome.parentTitle.replace(": ", "") : "Parent co-play guide";
     parentBtn.textContent = "👨‍👧";
     parentBtn.addEventListener("click", function () {
       state.parentOpen = !state.parentOpen;
@@ -2931,6 +3031,19 @@
     utils.appendChild(themeBtn);
     utils.appendChild(soundBtn);
     utils.appendChild(speakBtn);
+    if (isReading) {
+      const vaultBtn = document.createElement("button");
+      vaultBtn.className = "icon-btn" + (state.vaultOpen ? " on" : "");
+      vaultBtn.title = chrome ? chrome.vaultTitle : "Word Discovery Vault";
+      vaultBtn.textContent = "📚";
+      vaultBtn.addEventListener("click", function () {
+        state.vaultOpen = !state.vaultOpen;
+        SoundFX.drawer();
+        if (state.vaultOpen) triggerAnim("drawer_open", "vault");
+        render();
+      });
+      utils.appendChild(vaultBtn);
+    }
     utils.appendChild(parentBtn);
     topbar.appendChild(utils);
     root.appendChild(topbar);
@@ -2954,7 +3067,7 @@
 
     const mapBtn = document.createElement("button");
     mapBtn.className = "nav-pill" + (state.mapOpen ? " open" : "");
-    mapBtn.textContent = "Level " + (modIdx + 1) + " / " + modLevels.length + " · " + "★".repeat(level.difficulty) + (state.mapOpen ? " ▲" : " ▼");
+    mapBtn.textContent = (chrome ? chrome.levelLabel : "Level") + " " + (modIdx + 1) + " / " + modLevels.length + " · " + "★".repeat(level.difficulty) + (state.mapOpen ? " ▲" : " ▼");
     mapBtn.title = "Open level map";
     mapBtn.addEventListener("click", function () {
       state.mapOpen = !state.mapOpen;
@@ -2995,7 +3108,7 @@
       tRow.className = "tier-row";
       const tLbl = document.createElement("div");
       tLbl.className = "tier-label";
-      tLbl.textContent = "★".repeat(tier) + "  " + TIER_NAMES[tier];
+      tLbl.textContent = "★".repeat(tier) + "  " + activeTierNames[tier];
       tRow.appendChild(tLbl);
 
       const grid = document.createElement("div");
@@ -3017,12 +3130,21 @@
     });
     root.appendChild(mapCard);
 
+    // 2c. Collapsible Word Discovery Vault (Reading modules)
+    if (isReading && state.vaultOpen && RUI && RUI.renderVaultDrawer) {
+      const vCard = RUI.renderVaultDrawer(modLevels, doneSet, levelLang, {
+        speak: function (t, o) { VoiceBox.speak(t, o); },
+      });
+      if (anim && anim.type === "drawer_open" && anim.key === "vault") vCard.classList.add("drawer-enter");
+      root.appendChild(vCard);
+    }
+
     // 3. Collapsible Parent Co-Play card
     const pCard = document.createElement("div");
     pCard.className = "parent-card" + (anim && anim.type === "drawer_open" && anim.key === "parent" ? " drawer-enter" : "");
     pCard.hidden = !state.parentOpen;
     const pH = document.createElement("h3");
-    pH.textContent = "👨‍👧 For Parents: " + level.parent_why;
+    pH.textContent = (chrome ? chrome.parentTitle : "👨‍👧 For Parents: ") + level.parent_why;
     pCard.appendChild(pH);
     const pUl = document.createElement("ul");
     (level.parent_questions || []).forEach(function (q) {
@@ -3085,6 +3207,24 @@
     else if (level.family === "scales") contentEl = renderScales(level, state.data, facts, anim);
     else if (level.family === "sudoku") contentEl = renderSudoku(level, state.data, facts, anim);
     else if (level.family === "robot") contentEl = renderRobotSvg(level, state.robotVisual);
+    else if (isReading && RUI && RUI.renderBoard) {
+      contentEl = RUI.renderBoard(level, state.data, facts, {
+        speak: function (t, o) { VoiceBox.speak(t, o); },
+        attachDrag: attachDrag,
+        hitTestRect: hitTestRect,
+        getSelectedItem: function () { return state.selectedReadingItem; },
+        setSelectedItem: function (id) { state.selectedReadingItem = id; },
+        commit: function (sfxType) {
+          pushHistory();
+          if (sfxType === "ok") SoundFX.place();
+          else if (sfxType === "try") SoundFX.bonk();
+          else if (sfxType === "remove") SoundFX.remove();
+          else if (sfxType === "select") SoundFX.select();
+          else SoundFX.click();
+          render();
+        },
+      });
+    }
 
     if (contentEl) wrap.appendChild(contentEl);
     bCard.appendChild(wrap);
@@ -3126,6 +3266,8 @@
       helper.textContent = state.selectedCmdIdx !== null
         ? "Tap any command below to replace that block (or tap × to remove it)."
         : "Build your steps and press Run! Tap a block in the tray to swap or remove it.";
+    } else if (isReading && RUI && RUI.getHelperText) {
+      helper.textContent = RUI.getHelperText(level, state.selectedReadingItem);
     }
     bCard.appendChild(helper);
 
@@ -3233,7 +3375,7 @@
       if (nId) {
         const nBtn = document.createElement("button");
         nBtn.className = "next-btn next-pulse";
-        nBtn.textContent = "Next →";
+        nBtn.textContent = chrome ? chrome.next : "Next →";
         nBtn.addEventListener("click", function () {
           SoundFX.nav();
           loadLevel(nId);
@@ -3280,7 +3422,7 @@
     });
     actions.appendChild(undoBtn);
 
-    if (level.family !== "robot" && !(level.family === "scales" && (level.kind === "find_heavy" || level.kind === "locked_weigh" || level.kind === "exact_slots"))) {
+    if (level.family !== "robot" && !isReading && !(level.family === "scales" && (level.kind === "find_heavy" || level.kind === "locked_weigh" || level.kind === "exact_slots"))) {
       const repBtn = document.createElement("button");
       repBtn.className = "ctrl-btn";
       repBtn.textContent = "▶ Replay";
@@ -3331,7 +3473,8 @@
     }
   });
 
-  // Boot at first unsolved level (default m01)
+  // Boot at first unsolved level (default m01) and check local neural TTS
+  VoiceBox.init();
   const initialList = E.getLevelsForModule("matchsticks");
   const firstUnsolved = initialList.find(function (l) { return !doneSet.has(l.id); });
   loadLevel((firstUnsolved || initialList[0]).id);
