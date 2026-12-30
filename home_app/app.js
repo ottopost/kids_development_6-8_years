@@ -459,7 +459,14 @@
     render();
   }
 
+  function isReadingModule(modId) {
+    return modId === "reading_en" || modId === "reading_ru";
+  }
+
   function awardStars(level) {
+    if (!level || isReadingModule(level.module) || isReadingModule(level.family)) {
+      return { earned: 0, events: [] };
+    }
     if (state.replayingFromLog) return { earned: 0, events: [] };
     if (level.procedural && isAlreadyInLog(level.id)) return { earned: 0, events: [] };
     if (!level.procedural && doneSet.has(level.id)) return { earned: 0, events: [] };
@@ -500,6 +507,7 @@
 
   const state = {
     moduleId: "matchsticks",
+    lastLogicModuleId: "matchsticks",
     levelId: "m01",
     customLevel: null,
     replayingFromLog: false,
@@ -823,6 +831,7 @@
     state.replayingFromLog = false;
     state.lastEarnedStars = 0;
     state.moduleId = lvl.module;
+    if (!isReadingModule(lvl.module)) state.lastLogicModuleId = lvl.module;
     state.levelId = lvl.id;
     state.data = E.createInitialData(lvl);
     state.history = [clone(state.data)];
@@ -867,6 +876,7 @@
     const lvl = PG.generate(moduleId, genOpts);
     if (!lvl) return;
     state.moduleId = moduleId;
+    if (!isReadingModule(moduleId)) state.lastLogicModuleId = moduleId;
     state.customLevel = lvl;
     state.replayingFromLog = false;
     state.lastEarnedStars = 0;
@@ -3471,6 +3481,15 @@
     return card;
   }
 
+  function openReadingModule(modId) {
+    if (!isReadingModule(modId)) return;
+    const list = E.getLevelsForModule(modId);
+    if (!list.length) return;
+    SoundFX.nav();
+    const nextUnsolved = list.find(function (l) { return !doneSet.has(l.id); });
+    loadLevel((nextUnsolved || list[0]).id, true);
+  }
+
   function render() {
     const root = document.getElementById("app");
     const level = getActiveLevel();
@@ -3507,10 +3526,12 @@
 
     const modTabs = document.createElement("div");
     modTabs.className = "mod-tabs";
-    E.MODULES.forEach(function (m) {
+    E.MODULES.filter(function (m) {
+      return !isReadingModule(m.id);
+    }).forEach(function (m) {
       const btn = document.createElement("button");
       btn.className = "mod-tab" + (m.id === state.moduleId ? " active" : "");
-      btn.textContent = m.icon + " " + (m.id === "reading_ru" && RUI && RUI.getLocalizedChrome ? "Чтение RU" : m.title);
+      btn.textContent = m.icon + " " + m.title;
       btn.addEventListener("click", function () {
         if (PG && PG.isProceduralModule(m.id)) {
           startProcedural(m.id);
@@ -3648,6 +3669,45 @@
       root.appendChild(renderAchievementsDrawer(anim, levelLang));
     }
 
+    // 1d. Separate Reading Trial Banner (only when inside Reading EN / RU)
+    if (isReading) {
+      const tBanner = document.createElement("div");
+      tBanner.className = "trial-banner";
+
+      const tText = document.createElement("div");
+      tText.className = "trial-banner-text";
+      tText.textContent = levelLang === "ru"
+        ? "🧪 Чтение (пробный режим) · без звёзд"
+        : "🧪 Reading Trial · No stars";
+      tBanner.appendChild(tText);
+
+      const tActions = document.createElement("div");
+      tActions.className = "trial-banner-actions";
+
+      ["reading_en", "reading_ru"].forEach(function (rId) {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "trial-pill" + (state.moduleId === rId ? " active" : "");
+        pill.textContent = rId === "reading_ru" ? "📖 Чтение RU" : "🔤 Reading EN";
+        pill.addEventListener("click", function () {
+          if (state.moduleId !== rId) openReadingModule(rId);
+        });
+        tActions.appendChild(pill);
+      });
+
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "trial-back-btn";
+      backBtn.textContent = levelLang === "ru" ? "← К логике" : "← Logic";
+      backBtn.addEventListener("click", function () {
+        startProcedural(state.lastLogicModuleId || "matchsticks");
+      });
+      tActions.appendChild(backBtn);
+
+      tBanner.appendChild(tActions);
+      root.appendChild(tBanner);
+    }
+
     // 2. Navigator bar (Endless Log bar for Logic vs 50-level Map for Reading)
     const navRow = document.createElement("div");
     navRow.className = "nav-row";
@@ -3720,10 +3780,22 @@
       navCtrl.appendChild(nextBtnTop);
       navRow.appendChild(navCtrl);
 
+      const navBadges = document.createElement("div");
+      navBadges.className = "nav-badges";
+
       const progBadge = document.createElement("div");
       progBadge.className = "progress-badge";
       progBadge.textContent = "✓ " + doneInMod + " / " + modLevels.length;
-      navRow.appendChild(progBadge);
+      navBadges.appendChild(progBadge);
+
+      if (isReading) {
+        const trialTag = document.createElement("span");
+        trialTag.className = "trial-tag";
+        trialTag.textContent = levelLang === "ru" ? "🧪 Пробный · без ⭐" : "🧪 Trial · No ⭐";
+        navBadges.appendChild(trialTag);
+      }
+
+      navRow.appendChild(navBadges);
       root.appendChild(navRow);
 
       // 2b. Collapsible 5-tier Level Map (Reading modules)
@@ -4012,6 +4084,11 @@
         ePill.className = "earned-pill";
         ePill.textContent = "+" + state.lastEarnedStars + " ⭐";
         sLeft.appendChild(ePill);
+      } else if (isReading) {
+        const tPill = document.createElement("span");
+        tPill.className = "earned-pill trial";
+        tPill.textContent = levelLang === "ru" ? "🧪 Пробный · без ⭐" : "🧪 Trial · No ⭐";
+        sLeft.appendChild(tPill);
       } else if (state.replayingFromLog) {
         const rPill = document.createElement("span");
         rPill.className = "earned-pill replay";
@@ -4114,7 +4191,7 @@
     resBtn.disabled = state.replayActive;
     resBtn.addEventListener("click", function () {
       SoundFX.reset();
-      if (!showSolved && !state.replayingFromLog) {
+      if (!showSolved && !state.replayingFromLog && !isReading) {
         rewards.noResetStreak = 0;
         persistRewards();
       }
@@ -4136,6 +4213,32 @@
     botBar.appendChild(actions);
     bCard.appendChild(botBar);
     root.appendChild(bCard);
+
+    // 6. Quiet Reading Trial Dock (separated from core Logic tabs, no stars)
+    const trialDock = document.createElement("div");
+    trialDock.className = "trial-dock";
+
+    const tdLabel = document.createElement("span");
+    tdLabel.className = "trial-dock-label";
+    tdLabel.textContent = "🧪 Reading Trial · No stars";
+    trialDock.appendChild(tdLabel);
+
+    const tdBtns = document.createElement("div");
+    tdBtns.className = "trial-dock-btns";
+    ["reading_en", "reading_ru"].forEach(function (rId) {
+      const rList = E.getLevelsForModule(rId);
+      const rDone = rList.filter(function (l) { return doneSet.has(l.id); }).length;
+      const rBtn = document.createElement("button");
+      rBtn.type = "button";
+      rBtn.className = "trial-pill" + (state.moduleId === rId ? " active" : "");
+      rBtn.textContent = (rId === "reading_ru" ? "📖 Чтение RU" : "🔤 Reading EN") + " · " + rDone + "/" + rList.length;
+      rBtn.addEventListener("click", function () {
+        openReadingModule(rId);
+      });
+      tdBtns.appendChild(rBtn);
+    });
+    trialDock.appendChild(tdBtns);
+    root.appendChild(trialDock);
   }
 
   // Optional laptop keyboard input for Sudoku levels

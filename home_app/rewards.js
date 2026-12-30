@@ -21,6 +21,11 @@
   const ENDLESS_BONUS = 40;
 
   const LOGIC_MODULES = ["matchsticks", "symmetry", "scales", "sudoku", "robot"];
+  const TRIAL_MODULES = new Set(["reading_en", "reading_ru"]);
+
+  function isTrialModule(modId) {
+    return TRIAL_MODULES.has(modId);
+  }
 
   const MODULE_META = {
     matchsticks: { icon: "🥢", name: "Matchsticks", name_ru: "Спички" },
@@ -184,18 +189,16 @@
       },
     },
     {
-      id: "bilingual_reader",
-      icon: "🌍",
+      id: "robot_coder",
+      icon: "⚡",
       category: "topics",
-      title: "Two-World Reader",
-      title_ru: "Читатель двух миров",
-      desc: "Finish a level in both Reading EN and Reading RU.",
-      desc_ru: "Пройди уровень и в английском, и в русском чтении.",
-      speak_en: "Achievement unlocked! Two-World Reader! You read stories in both English and Russian!",
-      speak_ru: "Достижение открыто! Читатель двух миров! Ты читаешь и по-английски, и по-русски!",
-      check: function (ctx) {
-        return getModuleCount(ctx, "reading_en") >= 1 && getModuleCount(ctx, "reading_ru") >= 1;
-      },
+      title: "Code Pilot",
+      title_ru: "Пилот робота",
+      desc: "Solve 5 Lightbot puzzles.",
+      desc_ru: "Реши 5 задачек с роботом.",
+      speak_en: "Achievement unlocked! Code Pilot! You guided the robot through five courses like a real programmer!",
+      speak_ru: "Достижение открыто! Пилот робота! Ты провёл робота через пять маршрутов как настоящий программист!",
+      check: function (ctx) { return getModuleCount(ctx, "robot") >= 5; },
     },
     {
       id: "brave_tier3",
@@ -441,7 +444,7 @@
     if (hasDaily) return rewards;
     rewards.dailyStars = {};
     solvedLog.forEach(function (entry) {
-      if (!entry) return;
+      if (!entry || isTrialModule(entry.module)) return;
       const dk = entry.sessionDate || (entry.solvedAt ? String(entry.solvedAt).slice(0, 10) : todayISO());
       recordDailySolve(rewards, dk, Number(entry.starsEarned) || 1, entry.module);
     });
@@ -474,14 +477,16 @@
     let maxTier = Number(rewards.maxTier) || 0;
     const modCounts = Object.assign({}, rewards.moduleCounts || {});
     let solved9 = !!rewards.solvedSudoku9x9;
+    let counted = 0;
     solvedLog.forEach(function (entry) {
-      if (!entry) return;
+      if (!entry || isTrialModule(entry.module)) return;
+      counted++;
       const t = Number(entry.difficulty) || 1;
       if (t > maxTier) maxTier = t;
       if (entry.module) modCounts[entry.module] = (Number(modCounts[entry.module]) || 0) + 1;
       if (entry.module === "sudoku" && entry.level && Number(entry.level.size) === 9) solved9 = true;
     });
-    rewards.totalSolved = solvedLog.length;
+    rewards.totalSolved = counted;
     rewards.maxTier = maxTier;
     rewards.moduleCounts = modCounts;
     rewards.solvedSudoku9x9 = solved9;
@@ -593,10 +598,13 @@
   }
 
   function recordSolveAndEvaluate(rewards, level, earnedStars, dateKey) {
+    const modId = (level && level.module) || "matchsticks";
+    if (isTrialModule(modId) || (level && isTrialModule(level.family))) {
+      return [];
+    }
     const dk = dateKey || todayISO();
     const stars = Math.max(0, Number(earnedStars) || 0);
     const tier = Number(level && level.difficulty) || 1;
-    const modId = (level && level.module) || "matchsticks";
 
     rewards.totalStars = (Number(rewards.totalStars) || 0) + stars;
     rewards.totalSolved = (Number(rewards.totalSolved) || 0) + 1;
@@ -1045,6 +1053,7 @@
     ENDLESS_STEP: ENDLESS_STEP,
     ENDLESS_BONUS: ENDLESS_BONUS,
     ACHIEVEMENTS: ACHIEVEMENTS,
+    isTrialModule: isTrialModule,
     todayISO: todayISO,
     currentMonthKey: currentMonthKey,
     getMilestoneBonus: getMilestoneBonus,

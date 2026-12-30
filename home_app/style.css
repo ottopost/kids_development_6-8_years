@@ -3056,3 +3056,108 @@ body.dragging {
     animation: none !important;
   }
 }
+
+/* -------------------------------------------------------------------
+ * Separate Reading Trial Banner & Dock (Zero Stars)
+ * ------------------------------------------------------------------- */
+.trial-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: var(--surface-soft);
+  border: 1.5px dashed var(--border);
+}
+.trial-banner-text {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-muted);
+}
+.trial-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.trial-pill {
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.trial-pill:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.trial-pill.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.trial-back-btn {
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.trial-back-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.nav-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.trial-tag {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-muted);
+  background: var(--surface-soft);
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+.earned-pill.trial {
+  color: var(--text-muted);
+  background: var(--surface-soft);
+  border-color: var(--border);
+  border-style: dashed;
+}
+.trial-dock {
+  margin-top: 6px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1.5px dashed var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.trial-dock-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-muted);
+}
+.trial-dock-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

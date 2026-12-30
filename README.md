@@ -10,7 +10,7 @@ Built with pure Python stdlib + Vanilla HTML/CSS/JS — **zero ads, zero account
 - **18 Bilingual Achievements & Achievements Board (`🏆`)** with animated celebration cards (sunburst rays, 3D medal flip, golden confetti, Web Audio fanfare) and **HD Neural Voiceover** explaining why each achievement was earned (tap any unlocked medal to replay)
 - **Solved Log (`📜`)** to revisit any previously solved puzzle
 - **Friendly LAN URL (`http://games.local:8080`)** via automatic Avahi mDNS publishing so iPads, phones, and laptops on home Wi-Fi can open it without typing an IP address
-- **Structured bilingual reading tracks** (`50` verified levels each for `Reading EN` & `Reading RU`)
+- **Structured bilingual reading tracks (Trial)** (`50` verified levels each for `Reading EN` & `Reading RU`) — separated into the **Reading Trial** dock at the bottom with no star rewards, calendar logging, or achievements while keeping progress maps and the Word Discovery Vault active
 - **Local Dual-Language Neural TTS** (optional 1-command install via `setup_tts.py`):
   - **English:** Kokoro-82M ONNX (`owl`, `clumsy`, `clear` voices)
   - **Russian:** Kokoro-RU 82M ONNX (`zaakirio/kokoro-ru`: studio actors `sveta`, `masha`, `dima` with RUAccent + akanye + explicit `+` stress), with automatic Silero v4 / Piper fallback

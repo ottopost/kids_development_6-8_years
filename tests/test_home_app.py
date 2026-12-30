@@ -231,13 +231,13 @@ class TestHomeApp(unittest.TestCase):
         for token in ("PuzzleGen", "StarEconomy", "generateMatchsticks", "generateSymmetry", "generateScales", "generateRobot", "getNextStarReward"):
             self.assertIn(token, gen_js, f"Missing {token} in generators.js")
         rewards_js = (HOME_APP / "rewards.js").read_text(encoding="utf-8")
-        for token in ("MILESTONE_LADDER", "ACHIEVEMENTS", "getNextMilestone", "claimMilestones", "renderCalendar", "renderStarsCalendarDrawer", "renderAchievementsBoard", "showCelebrationQueue"):
+        for token in ("MILESTONE_LADDER", "ACHIEVEMENTS", "isTrialModule", "robot_coder", "getNextMilestone", "claimMilestones", "renderCalendar", "renderStarsCalendarDrawer", "renderAchievementsBoard", "showCelebrationQueue"):
             self.assertIn(token, rewards_js, f"Missing {token} in rewards.js")
         app_js = (HOME_APP / "app.js").read_text(encoding="utf-8")
-        for token in ("VoiceBox", "/api/tts/status", "ReadingUI", "startProcedural", "gen-bar", "logic_lab_session_v1", "logic_lab_solved_log_v1", "star-pill", "log-drawer", "window.Rewards", "ach-btn", "renderAchievementsDrawer"):
+        for token in ("VoiceBox", "/api/tts/status", "ReadingUI", "startProcedural", "gen-bar", "logic_lab_session_v1", "logic_lab_solved_log_v1", "star-pill", "log-drawer", "window.Rewards", "ach-btn", "renderAchievementsDrawer", "isReadingModule", "trial-dock", "trial-banner"):
             self.assertIn(token, app_js, f"Missing {token} in app.js")
         style_css = (HOME_APP / "style.css").read_text(encoding="utf-8")
-        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer", ".cal-grid", ".ms-card", ".ach-board", ".reward-overlay", "@keyframes medalFlip", "@keyframes raySpin"):
+        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer", ".cal-grid", ".ms-card", ".ach-board", ".reward-overlay", "@keyframes medalFlip", "@keyframes raySpin", ".trial-dock", ".trial-banner"):
             self.assertIn(token, style_css, f"Missing {token} in style.css")
 
     def test_tts_server_helpers(self) -> None:
@@ -299,14 +299,14 @@ class TestHomeApp(unittest.TestCase):
         try:
             for path in (
                 "/",
-                "/style.css?v=11",
-                "/levels_data.js?v=11",
-                "/illustrations.js?v=11",
-                "/engine.js?v=11",
-                "/generators.js?v=11",
-                "/rewards.js?v=11",
-                "/reading_ui.js?v=11",
-                "/app.js?v=11",
+                "/style.css?v=12",
+                "/levels_data.js?v=12",
+                "/illustrations.js?v=12",
+                "/engine.js?v=12",
+                "/generators.js?v=12",
+                "/rewards.js?v=12",
+                "/reading_ui.js?v=12",
+                "/app.js?v=12",
             ):
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
