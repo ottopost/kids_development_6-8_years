@@ -87,9 +87,11 @@ def collect_generator_phrases() -> set[tuple[str, str]]:
     for slots in range(2, 5):
         phrases.add(("owl", f"Fill all {slots} slots with a DIFFERENT mix that weighs the same as the left pan!"))
     phrases.add(("owl", "Leave the Gift Box all alone with only circles on the right! Drag to Swap or Cancel."))
-    for balls in (3, 4, 6, 8, 9):
-        for max_w in (1, 2):
-            phrases.add(("owl", f"One of the {balls} balls is heavier! Find it in at most {max_w} {_plural(max_w, 'weighing')}."))
+    for balls, max_w in (
+        (3, 1), (4, 2), (5, 2), (6, 2), (7, 2),
+        (8, 2), (9, 2), (10, 3), (11, 3), (12, 3),
+    ):
+        phrases.add(("owl", f"One of the {balls} balls is heavier! Find it in at most {max_w} {_plural(max_w, 'weighing')}."))
 
     # Sudoku
     for box_r, box_c in ((2, 2), (2, 3), (3, 3)):
@@ -107,8 +109,8 @@ def collect_generator_phrases() -> set[tuple[str, str]]:
         phrases.add(("owl", f"Guide the robot around the rocks and light up all {stars} {_plural(stars, 'star')}!"))
 
     # Matchsticks — square remove
-    for rem_k in range(1, 4):
-        for sq in range(1, 6):
+    for rem_k in range(1, 5):
+        for sq in range(1, 8):
             phrases.add((
                 "owl",
                 f"Remove {rem_k} {_plural(rem_k, 'stick')} so you keep exactly {sq} {_plural(sq, 'square')} and 0 loose sticks!",

@@ -264,6 +264,15 @@ class TestHomeApp(unittest.TestCase):
             k = f"owl|Milestone reached! {target} stars! You earned a bonus of {bonus} extra stars!"
             self.assertIn(k, manifest, f"Missing milestone audio: {k}")
 
+        # Regression checks for high-tier procedural prompt coverage
+        for k in (
+            "owl|Remove 2 sticks so you keep exactly 6 squares and 0 loose sticks!",
+            "owl|Remove 4 sticks so you keep exactly 3 squares and 0 loose sticks!",
+            "owl|One of the 5 balls is heavier! Find it in at most 2 weighings.",
+            "owl|One of the 12 balls is heavier! Find it in at most 3 weighings.",
+        ):
+            self.assertIn(k, manifest, f"Missing procedural audio: {k}")
+
     def test_worker_and_d1_schema_valid(self) -> None:
         schema_path = ROOT / "migrations" / "0001_init.sql"
         self.assertTrue(schema_path.is_file())
