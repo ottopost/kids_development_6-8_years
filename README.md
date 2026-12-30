@@ -1,86 +1,200 @@
-# Logic & Reading Lab (Ages 6–8)
+<div align="center">
 
-A minimal, calm, **100% offline** interactive logic & bilingual reading playground for children ages 6–8.  
-Built with pure Python stdlib + Vanilla HTML/CSS/JS — **zero ads, zero accounts, zero cloud LLM costs**.
+# 🦉 Logic Lab
 
-## Highlights
+**A calm, research-backed logic & systems-thinking playground for ages 6–8.**<br />
+Endless procedurally generated puzzles · HD neural voiceover · **$0/month** infrastructure.
 
-- **Endless procedural logic puzzles** generated & mathematically verified on the fly across **all 5 logic modules** (`Matchsticks`, `Mirrors`, `Scales`, `Sudoku`, `Lightbot`) — play as many fresh puzzles as you want at any difficulty tier (`★`–`★★★★★`)
-- **Total Stars, Milestone Ladder & Daily Star Calendar** (`⭐ N → target` in the top corner) — no rigid daily goal! Whole-star diminishing returns per `(module, tier)` segment (floor `+1⭐`) gently encourage topic variety and comfortable challenge, every milestone awards bonus stars, and the interactive monthly calendar shows stars earned per day
-- **18 Bilingual Achievements & Achievements Board (`🏆`)** with animated celebration cards (sunburst rays, 3D medal flip, golden confetti, Web Audio fanfare) and **HD Neural Voiceover** explaining why each achievement was earned (tap any unlocked medal to replay)
-- **Solved Log (`📜`)** to revisit any previously solved puzzle
-- **Friendly LAN URL (`http://games.local:8080`)** via automatic Avahi mDNS publishing so iPads, phones, and laptops on home Wi-Fi can open it without typing an IP address
-- **Structured bilingual reading tracks (Trial)** (`50` verified levels each for `Reading EN` & `Reading RU`) — separated into the **Reading Trial** dock at the bottom with no star rewards, calendar logging, or achievements while keeping progress maps and the Word Discovery Vault active
-- **Local Dual-Language Neural TTS** (optional 1-command install via `setup_tts.py`):
-  - **English:** Kokoro-82M ONNX (`owl`, `clumsy`, `clear` voices)
-  - **Russian:** Kokoro-RU 82M ONNX (`zaakirio/kokoro-ru`: studio actors `sveta`, `masha`, `dima` with RUAccent + akanye + explicit `+` stress), with automatic Silero v4 / Piper fallback
-  - Seamless fallback to browser `speechSynthesis` when neural models are not installed
-- **Handcrafted SVG Storybook Illustrations** (`home_app/illustrations.js`) — 80+ crisp vector drawings + 6 layered interactive story scenes
-- **Two Scientifically Distinct Reading Systems**:
-  - **Reading EN (`reading_en`)**: Systematic Synthetic Phonics (UFLI / Letters & Sounds) — Sound Buttons + Blending Slider, Magic E Machine, Vowel Teams & Bossy R, Heart Words, Clumsy Bot Fixes, Decodable Micro-Stories
-  - **Reading RU (`reading_ru`)**: Transparent-Orthography Elkonin + Zaitsev — Letter/Sound Hunt, Syllable Train (Складовой паровозик), Decode-to-Picture Matching, Minimal-Pair Word Chains, Lexical Stress Homographs (`за́мок/замо́к`), Read-and-Do Scenes
-- **Word Discovery Vault (`📚`)**: Intrinsic sticker-book collection unlocked level-by-level with neural pronunciation playback
-- **Tactile drag-and-drop** via unified Pointer Events (smooth on both laptop mouse and iPad/phone touch screens)
-- **Dark & Light themes** with instant toggle and zero flash on load (defaults to warm dark mode)
+[![Live App](https://img.shields.io/badge/Live%20App-kids--logic--lab.workers.dev-4c6ef5?style=flat-square&logo=cloudflare&logoColor=white)](https://kids-logic-lab.ottopost.workers.dev/)
+[![CI](https://github.com/ottopost/kids_development_6-8_years/actions/workflows/ci.yml/badge.svg)](https://github.com/ottopost/kids_development_6-8_years/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2b8a3e?style=flat-square)](LICENSE)
+[![Stack](https://img.shields.io/badge/Stack-Vanilla%20JS%20%C2%B7%20SVG%20%C2%B7%20Cloudflare%20Workers-f38020?style=flat-square)](#zero-cost-architecture-0month)
 
-## Modules
+**[Play Live](https://kids-logic-lab.ottopost.workers.dev/)** ·
+**[Modules](#5-endless-procedural-modules)** ·
+**[Research & UX](#why-logic-lab)** ·
+**[Architecture](#zero-cost-architecture-0month)** ·
+**[Quick Start](#quick-start)**
 
-| Module | Levels | What It Trains |
-| --- | :---: | --- |
-| **🥢 Matchsticks** | 50 | Spatial restructuring across classic square, 45° diagonal, and 60° equilateral triangular grids |
-| **🦋 Mirrors** | 50 | Reflection & symmetry across vertical, horizontal, dual-axis kaleidoscope, and diagonal mirrors |
-| **⚖️ Scales** | 50 | Transitive ordering, locked beams, contradiction hunting, exact slots, DragonBox algebra, and ball weighing |
-| **🧩 Sudoku** | 50 | Unique-solution deduction across `4×4`, `6×6`, and `9×9` grids |
-| **🤖 Lightbot** | 50 | Sequential planning & debugging with BFS-verified obstacle courses |
-| **🔤 Reading EN** | 50 | Synthetic Phonics: CVC/digraph blending slider, Magic E, vowel teams, Bossy R, Heart Words, and Act-It-Out stories |
-| **📖 Reading RU** | 50 | Elkonin/Zaitsev reading: tricky Cyrillic letters, syllable trains, minimal pairs, stress homographs, and Reading-to-Do scenes |
+<br />
+
+<img src="docs/screenshots/desktop-hero.png" alt="Logic Lab desktop interface showing Matchsticks puzzle, two-row header, and single-row difficulty bar" width="100%" />
+
+</div>
+
+---
+
+## Mobile-First Experience
+
+Built to feel native on phones and tablets — zero horizontal overflow, thumb-friendly touch targets, dark & light themes, and the puzzle board always above the fold.
+
+<table align="center">
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/mobile-scales.png" alt="Scales visual algebra on mobile" width="200" /><br />
+      <sub><b>⚖️ Visual Algebra</b><br />Drag to swap or cancel</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/mobile-sudoku-light.png" alt="Sudoku light theme with matching-symbol highlight" width="200" /><br />
+      <sub><b>🧩 Smart Sudoku</b><br />Light theme · matching glow</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/mobile-lightbot.png" alt="Lightbot coding course with step debugger" width="200" /><br />
+      <sub><b>🤖 Lightbot</b><br />Reorder, Step & Run</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/mobile-achievements.png" alt="Rare achievements board with progress bars" width="200" /><br />
+      <sub><b>🏆 Rare Medals</b><br />14 mastery badges + audio</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Why Logic Lab?
+
+Most kids' puzzle apps drift toward mindless tapping, noisy loot-box popups, and pay-to-play loops. **Logic Lab** is designed around developmental psychology for children ages 6–8:
+
+- **Protégé Effect (*"Clumsy Bot"*):** Instead of only solving from scratch, the app regularly lets a goofy bot make plausible mistakes — a broken mirror reflection, a buggy Lightbot route, or loose matchsticks — so the child steps into the teacher role and spots the counterexample.
+- **Anti-Guessing & Scientific Iteration:** On balance scales, the beam stays locked until the child predicts and taps **Weigh!**. When a guess tilts wrong, shapes stay on the pan alongside a **Weighing History** strip so kids adjust and test a hypothesis instead of rebuilding from zero.
+- **Protecting Intrinsic Motivation:** Whole-star diminishing returns per `(module, tier)` gently reward exploring new topics over grinding easy puzzles. **14 rare mastery medals** (with live progress bars) and a spaced **milestone ladder** (`25★`, `75★`, `150★`, `300★`, `500★`) arrive as a quiet, non-blocking toast that flies straight into the `🏆` / `⭐` header icons — zero fullscreen interruption.
+- **Parent Co-Play Built In:** Every puzzle ships with a collapsible **Parent Co-Play Guide** (inside `⚙️`) explaining *what cognitive skill* it builds and 2–3 Socratic questions to ask instead of giving away the answer.
+- **Calm, Touch-First UI:** Two-level responsive header, unified `⚙️` settings popover (Sound, Theme, Parent Guide, Solved Log), contextual `🗣️` Read Aloud button inside the prompt card, swipe-to-paint Mirrors, and a `5`-column mobile topic bar with zero scrolling.
+
+---
+
+## 5 Endless Procedural Modules
+
+Every puzzle is **procedurally generated and deterministically verified on the fly** across 5 difficulty tiers (`★`–`★★★★★`), with a **Solved Log (`📜`)** to revisit past favorites.
+
+| Module | Modes & Mechanics | What It Trains |
+| --- | --- | --- |
+| **🥢 Matchsticks** | Square, 45° diagonal, and 60° triangular grids · drag-and-drop with magnetic snap · remove & move modes · over-budget chip cue | Spatial restructuring, shared walls, and hidden composite shapes |
+| **🦋 Mirrors** | Vertical, horizontal (water), 4-way kaleidoscope, and diagonal axes · smooth **swipe-to-paint / swipe-to-erase** (1 stroke = 1 Undo) | Mental flipping, reflection rules, and coordinate symmetry |
+| **⚖️ Scales** | 6 mechanics: **Order** (ranking), **Weigh** (locked beam + history), **Liar** (find the broken scale), **Slots** (equivalent mixes), **Algebra** (DragonBox-style gift isolation), and **Balls** (heavy-ball hunt with `✓ Mark Safe`) | Transitive reasoning, mental substitution, contradiction hunting, and information theory |
+| **🧩 Sudoku** | `4×4`, `6×6`, and `9×9` · emoji pictures, letters, or numbers · unique-solution grading · tap any cell (including givens) to highlight matching symbols · completed symbols dim with `✓` | Deductive elimination, row/column/box scanning, and pattern recognition |
+| **🤖 Lightbot** | BFS-verified obstacle courses (`Build` & `Fix Bot`) · drag chips to reorder · `↻ Replace / ➕ Insert before / × Delete` edit bar · **`⏭ Step`** single-step debugger · red error highlighting | Sequential planning, mental simulation, and systematic debugging |
+
+---
+
+## Zero-Cost Architecture ($0/month)
+
+```mermaid
+flowchart LR
+  subgraph Client["Browser / Phone / Tablet"]
+    UI["home_app/\nVanilla JS · CSS · SVG\n230 static Kokoro MP3s"]
+  end
+
+  subgraph CF["Cloudflare Free Tier"]
+    Worker["Cloudflare Workers\nsrc/worker.js + Static Assets"]
+    D1[("Cloudflare D1\nSQLite (users, sessions,\nprogress, rate_limits)")]
+    TS["Cloudflare Turnstile\nBot verification"]
+  end
+
+  subgraph GH["GitHub"]
+    Repo["main branch"]
+    CI["GitHub Actions CI\nCompile + unittest"]
+    Builds["Workers Builds\nAuto-deploy on push"]
+  end
+
+  UI -- "Static HTML/JS/CSS/MP3" --> Worker
+  UI -- "Optional /api/auth/* & /api/progress" --> Worker
+  Worker --> D1
+  Worker --> TS
+  Repo --> CI
+  Repo --> Builds --> Worker
+```
+
+- **Frontend:** Pure Vanilla JS, CSS, and interactive SVG — zero frameworks, zero build step, zero runtime dependencies, unified Pointer Events drag-and-drop.
+- **HD Neural Voiceover ($0 API cost):** **230** puzzle prompts, achievement explanations, and milestone lines pre-rendered locally via **Kokoro-82M** (ONNX) + `ffmpeg` into **4.20 MB** of static MP3 files served directly from `home_app/audio/` (`owl` & `clumsy` voices, seamless browser `speechSynthesis` fallback).
+- **Optional Accounts & Cloud Sync:** Guests play immediately with `localStorage`. Parents can optionally create a **username-only** account (no email required) backed by **Cloudflare D1** (SQLite), Web Crypto **PBKDF2** password hashing, `HttpOnly` `SameSite=Lax` sessions, per-IP/daily rate limiting, non-destructive guest+cloud progress merging, and **Cloudflare Turnstile** bot verification.
+- **CI/CD:** **GitHub Actions** compiles Python sources and runs the full test suite (including audio manifest coverage and JS bracket balance) on every commit; **Cloudflare Workers Builds** auto-deploys `main` to production.
+
+---
 
 ## Quick Start
 
-Requires Python 3.10+. Core app needs no `pip install`:
+### 1. Run locally (or share on home Wi-Fi)
+
+Requires Python 3.10+. No `pip install` needed:
 
 ```bash
 python3 play_home.py
 ```
 
-By default, if `avahi-publish` is available on Linux, the launcher publishes `http://games.local:8080` on your home Wi-Fi (customize with `--mdns-name` or disable with `--no-mdns`).
+When `avahi-publish` is available on Linux, the launcher automatically publishes `http://games.local:8080` on your local network (customize with `--mdns-name` or disable with `--no-mdns`).
 
-To drop the `:8080` port and enable trusted local HTTPS (`https://games.local` with automatic HTTP→HTTPS redirect):
-
-### Zero-Port Local HTTPS (`https://games.local`)
+#### Optional: Zero-port local HTTPS (`https://games.local`)
 
 ```bash
 sudo python3 setup_https.py
 ```
 
-This creates a local ECDSA Root CA + SAN certificate in `.tls/` (git-ignored), installs the CA into the Linux trust store and Firefox enterprise policy (`/etc/firefox/policies/policies.json`), and enables an auto-starting `systemd` service (`logic-lab.service`) with `CAP_NET_BIND_SERVICE` so ports `80` and `443` run as your regular user.
+Generates a local ECDSA Root CA + SAN certificate in `.tls/` (git-ignored), installs the CA into the Linux trust store and Firefox policy, and sets up a `systemd` service with `CAP_NET_BIND_SERVICE` for ports `80` and `443` (with automatic HTTP → HTTPS redirect). Uninstall anytime with `sudo python3 setup_https.py --uninstall`.
 
-- **Firefox (Linux):** restart Firefox once, then open `https://games.local` (no port needed; `http://games.local` redirects automatically).
-- **iPad / iPhone (one-time trust):** open `http://games.local/ca.crt` in Safari → allow download → **Settings → Profile Downloaded → Install** → **Settings → General → About → Certificate Trust Settings** → enable **Logic & Reading Lab Local CA**.
-- **Uninstall:** `sudo python3 setup_https.py --uninstall`
+### 2. Rebuild HD static voiceover (optional)
 
-### Enable HD Local Neural Voices (EN + RU)
+Only needed if you edit puzzle prompt templates or achievement descriptions:
 
 ```bash
-python3 setup_tts.py
+python3 setup_tts.py              # One-time isolated .tts_venv/ + Kokoro-82M model setup
+.tts_venv/bin/python build_audio.py
 ```
 
-This creates an isolated `.tts_venv/` and downloads local models into `.tts_models/` (all git-ignored), then verifies English and Russian audio synthesis. Restart `python3 play_home.py` afterwards and a green dot will appear on the `🗣️` speaker button.
+This idempotently renders only changed/missing clips into `home_app/audio/`, removes stale MP3s, and regenerates `home_app/audio_manifest.js`.
 
-## Development & Verification
+### 3. Deploy to Cloudflare Workers
 
-Regenerate and verify all 350 levels in `home_app/levels_data.js`:
+Configured via [wrangler.jsonc](wrangler.jsonc) and [migrations/0001_init.sql](migrations/0001_init.sql):
 
 ```bash
-python3 build_levels.py
+npx wrangler d1 migrations apply kids-logic-lab-db --remote
+npx wrangler secret put TURNSTILE_SECRET_KEY
+npx wrangler deploy
 ```
 
-Run syntax checks and the automated test suite:
+> Guest play works even without optional auth bindings — when `/api/config` reports `authEnabled: false` (or is unreachable locally), the `Sign in` button hides gracefully.
+
+---
+
+## Project Structure
+
+```text
+.
+├── home_app/                 # Static frontend served by Workers Assets or play_home.py
+│   ├── index.html            # App shell (zero ES module bundling)
+│   ├── style.css             # Responsive dark/light theme & mobile-first layout
+│   ├── engine.js             # Deterministic analyzers & Sudoku logic grader
+│   ├── generators.js         # Procedural generators for all 5 puzzle modules
+│   ├── rewards.js            # 14 rare mastery medals, milestones, calendar & fly-to-trophy toast
+│   ├── auth.js               # Optional Turnstile + cloud sync client (window.LogicAuth)
+│   ├── app.js                # UI, SVG renderers, pointer drag-and-drop & VoiceBox
+│   ├── audio_manifest.js     # Maps <voice>|<prompt> → static MP3 clip
+│   └── audio/                # 230 pre-rendered Kokoro-82M MP3s (~4.2 MB)
+├── src/worker.js             # Cloudflare Worker API (/api/config, /api/auth/*, /api/progress)
+├── migrations/0001_init.sql  # Cloudflare D1 SQLite schema
+├── wrangler.jsonc            # Workers, Assets, D1 & observability configuration
+├── build_audio.py            # Idempotent Kokoro-82M static audio builder
+├── build_levels.py           # Mathematical puzzle verifier & bank builder
+├── play_home.py              # Zero-dependency local LAN server with mDNS & optional TLS
+├── setup_tts.py              # Isolated local Kokoro TTS installer
+├── setup_https.py            # Optional zero-port local HTTPS setup
+├── docs/screenshots/         # Curated desktop & mobile screenshots
+└── tests/                    # Automated verification & regression suite
+```
+
+---
+
+## Verification
+
+Run syntax compilation and the full automated test suite:
 
 ```bash
-python3 -m py_compile build_levels.py build_reading_levels.py play_home.py tts_server.py setup_tts.py setup_https.py
+python3 -m py_compile build_levels.py build_audio.py play_home.py tts_server.py setup_tts.py setup_https.py
 python3 -m unittest discover -s tests -v
 ```
+
+---
 
 ## License
 
