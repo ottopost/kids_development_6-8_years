@@ -223,10 +223,10 @@ class TestHomeApp(unittest.TestCase):
         for token in ("MILESTONE_LADDER", "ACHIEVEMENTS", "isTrialModule", "robot_coder", "getNextMilestone", "claimMilestones", "renderCalendar", "renderStarsCalendarDrawer", "renderAchievementsBoard", "showCelebrationQueue"):
             self.assertIn(token, rewards_js, f"Missing {token} in rewards.js")
         app_js = (HOME_APP / "app.js").read_text(encoding="utf-8")
-        for token in ("VoiceBox", "AUDIO_MANIFEST", "LogicAuth", "startProcedural", "gen-bar", "logic_lab_session_v1", "logic_lab_solved_log_v1", "star-pill", "log-drawer", "window.Rewards", "ach-btn", "renderAchievementsDrawer", "auth-controls"):
+        for token in ("VoiceBox", "AUDIO_MANIFEST", "LogicAuth", "startProcedural", "gen-bar", "logic_lab_session_v1", "logic_lab_solved_log_v1", "star-pill", "log-drawer", "window.Rewards", "ach-btn", "renderAchievementsDrawer", "auth-controls", "app-header", "header-popover", "prompt-speak-btn", "gen-filter-btn"):
             self.assertIn(token, app_js, f"Missing {token} in app.js")
         style_css = (HOME_APP / "style.css").read_text(encoding="utf-8")
-        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer", ".cal-grid", ".ms-card", ".ach-board", ".reward-overlay", "@keyframes medalFlip", "@keyframes raySpin", ".auth-controls", ".auth-modal"):
+        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer", ".cal-grid", ".ms-card", ".ach-board", ".reward-overlay", "@keyframes medalFlip", "@keyframes raySpin", ".auth-controls", ".auth-modal", ".app-header", ".header-popover", ".prompt-speak-btn", ".gen-filter-btn"):
             self.assertIn(token, style_css, f"Missing {token} in style.css")
 
     def test_static_audio_manifest_complete(self) -> None:

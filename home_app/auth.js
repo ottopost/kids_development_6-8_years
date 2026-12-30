@@ -257,6 +257,7 @@
           sitekey: state.turnstileSiteKey,
           action: action,
           theme: theme,
+          size: (global.innerWidth && global.innerWidth < 360) ? "compact" : "normal",
           callback: function (token) {
             activeTurnstileToken = token || "";
           },

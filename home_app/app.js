@@ -626,12 +626,11 @@
     customLevel: null,
     replayingFromLog: false,
     lastEarnedStars: 0,
-    starsOpen: false,
-    achOpen: false,
+    activePanel: null, // null | "stars" | "ach" | "parent" | "log" | "map" | "menu" | "account"
+    filtersOpen: false,
     achFilter: "all",
     calMonth: RW && RW.currentMonthKey ? RW.currentMonthKey() : todayISO().slice(0, 7),
     selectedCalDate: todayISO(),
-    logOpen: false,
     logFilter: "module",
     rewardTimer: null,
     modGen: {
@@ -643,8 +642,6 @@
     },
     data: null,
     history: [],
-    parentOpen: false,
-    mapOpen: false,
     selectedStick: null,
     selectedCmdIdx: null,
     selectedSudokuCell: null,
@@ -934,21 +931,45 @@
     return state.customLevel || E.getLevelById(state.levelId);
   }
 
+  function closeTransientPanels(closeMap) {
+    const p = state.activePanel;
+    if (p === "log" || p === "menu" || p === "account" || (closeMap && p === "map")) {
+      state.activePanel = null;
+    }
+  }
+
+  function togglePanel(name, animKey) {
+    const opening = state.activePanel !== name;
+    state.activePanel = opening ? name : null;
+    if (opening && name === "ach" && rewards.unseenAchCount > 0) {
+      rewards.unseenAchCount = 0;
+      persistRewards();
+    }
+    if (name === "menu" || name === "account") {
+      SoundFX.click();
+    } else {
+      SoundFX.drawer();
+      if (opening && animKey) triggerAnim("drawer_open", animKey);
+    }
+    render();
+  }
+
   function loadLevel(levelId, closeMap) {
     stopTimers();
     clearConfetti();
     const lvl = E.getLevelById(levelId);
     if (!lvl) return;
+    const switchedMod = state.moduleId !== lvl.module;
     state.customLevel = null;
     state.replayingFromLog = false;
     state.lastEarnedStars = 0;
     state.moduleId = lvl.module;
     state.lastLogicModuleId = lvl.module;
+    if (switchedMod) state.filtersOpen = false;
     state.levelId = lvl.id;
     state.data = E.createInitialData(lvl);
     state.history = [clone(state.data)];
-    if (closeMap) state.mapOpen = false;
-    state.logOpen = false;
+    closeTransientPanels(!!closeMap);
     state.selectedStick = null;
     state.selectedCmdIdx = null;
     state.selectedSudokuCell = null;
@@ -964,6 +985,7 @@
     if (!PG || !PG.isProceduralModule(moduleId)) return;
     stopTimers();
     clearConfetti();
+    const switchedMod = state.moduleId !== moduleId;
     const cfg = state.modGen[moduleId] || { tier: 1, opt: "auto", opt2: "auto" };
     if (overrides) {
       if (overrides.tier !== undefined) cfg.tier = overrides.tier;
@@ -988,14 +1010,14 @@
     if (!lvl) return;
     state.moduleId = moduleId;
     state.lastLogicModuleId = moduleId;
+    if (switchedMod) state.filtersOpen = false;
     state.customLevel = lvl;
     state.replayingFromLog = false;
     state.lastEarnedStars = 0;
     state.levelId = lvl.id;
     state.data = E.createInitialData(lvl);
     state.history = [clone(state.data)];
-    state.mapOpen = false;
-    state.logOpen = false;
+    closeTransientPanels(true);
     state.selectedStick = null;
     state.selectedCmdIdx = null;
     state.selectedSudokuCell = null;
@@ -1011,7 +1033,7 @@
   function openFromLog(entry) {
     if (!entry) return;
     if (entry.staticLevelId) {
-      state.logOpen = false;
+      closeTransientPanels(true);
       loadLevel(entry.staticLevelId, true);
       state.replayingFromLog = true;
       render();
@@ -1021,15 +1043,16 @@
     stopTimers();
     clearConfetti();
     const lvl = clone(entry.level);
+    const switchedMod = state.moduleId !== lvl.module;
     state.moduleId = lvl.module;
+    if (switchedMod) state.filtersOpen = false;
     state.customLevel = lvl;
     state.replayingFromLog = true;
     state.lastEarnedStars = 0;
     state.levelId = lvl.id;
     state.data = E.createInitialData(lvl);
     state.history = [clone(state.data)];
-    state.logOpen = false;
-    state.mapOpen = false;
+    closeTransientPanels(true);
     state.selectedStick = null;
     state.selectedCmdIdx = null;
     state.selectedSudokuCell = null;
@@ -3363,17 +3386,26 @@
     }
   }
 
+  const MODULE_SHORT_LABELS = {
+    matchsticks: "Match",
+    symmetry: "Mirrors",
+    scales: "Scales",
+    sudoku: "Sudoku",
+    robot: "Lightbot",
+  };
+
   function renderGenBar(moduleId, level) {
     const cfg = state.modGen[moduleId] || { tier: 1, opt: "auto", opt2: "auto" };
+    const hasActiveFilter = (cfg.opt && cfg.opt !== "auto") || (moduleId === "sudoku" && cfg.opt2 && cfg.opt2 !== "auto");
     const bar = document.createElement("div");
     bar.className = "gen-bar";
 
-    const rowTop = document.createElement("div");
-    rowTop.className = "gen-row";
+    const mainRow = document.createElement("div");
+    mainRow.className = "gen-main-row";
 
-    // Difficulty tier pills with live whole-star novelty bonus!
+    // Difficulty tier pills with live whole-star novelty bonus
     const tierGrp = document.createElement("div");
-    tierGrp.className = "gen-group";
+    tierGrp.className = "gen-tiers";
     [1, 2, 3, 4, 5].forEach(function (t) {
       const b = document.createElement("button");
       b.type = "button";
@@ -3382,14 +3414,20 @@
       const isActive = cfg.tier === t && !state.replayingFromLog;
       const isWarmed = reward === 1 && base > 1;
       b.className = "gen-pill" + (isActive ? " active" : "") + (isWarmed ? " warmed" : " fresh");
-      b.innerHTML = "<span class='gp-stars'>" + "★".repeat(t) + "</span> <span class='gp-rew'>+" + reward + "⭐</span>";
+      b.innerHTML =
+        "<span class='gp-tier-full'>" + "★".repeat(t) + "</span>" +
+        "<span class='gp-tier-short'>" + t + "★</span>" +
+        "<span class='gp-rew'>+" + reward + "⭐</span>";
       b.title = "Generate " + (TIER_NAMES[t] || ("Tier " + t)) + " (+" + reward + " stars)";
       b.addEventListener("click", function () {
         startProcedural(moduleId, { tier: t });
       });
       tierGrp.appendChild(b);
     });
-    rowTop.appendChild(tierGrp);
+    mainRow.appendChild(tierGrp);
+
+    const actionsGrp = document.createElement("div");
+    actionsGrp.className = "gen-actions";
 
     const genBtn = document.createElement("button");
     genBtn.type = "button";
@@ -3399,12 +3437,28 @@
     genBtn.addEventListener("click", function () {
       startProcedural(moduleId);
     });
-    rowTop.appendChild(genBtn);
-    bar.appendChild(rowTop);
+    actionsGrp.appendChild(genBtn);
 
-    // Module-specific quick filter pills
-    const rowOpts = document.createElement("div");
-    rowOpts.className = "gen-row secondary";
+    const filterBtn = document.createElement("button");
+    filterBtn.type = "button";
+    filterBtn.className = "gen-filter-btn" + (state.filtersOpen ? " open" : "") + (hasActiveFilter ? " has-active" : "");
+    filterBtn.setAttribute("aria-expanded", state.filtersOpen ? "true" : "false");
+    filterBtn.title = hasActiveFilter ? "Filters active — tap to change" : "Mode filters";
+    filterBtn.innerHTML = "🎛️<span class='gen-filter-lbl'> Filters</span>";
+    filterBtn.addEventListener("click", function () {
+      state.filtersOpen = !state.filtersOpen;
+      SoundFX.click();
+      render();
+    });
+    actionsGrp.appendChild(filterBtn);
+
+    mainRow.appendChild(actionsGrp);
+    bar.appendChild(mainRow);
+
+    // Collapsible module-specific quick filter pills
+    const filtersPanel = document.createElement("div");
+    filtersPanel.className = "gen-filters-panel";
+    filtersPanel.hidden = !state.filtersOpen;
     const optsDef = {
       matchsticks: [
         { val: "auto", label: "Mix" },
@@ -3453,7 +3507,7 @@
       });
       g1.appendChild(b);
     });
-    rowOpts.appendChild(g1);
+    filtersPanel.appendChild(g1);
 
     if (moduleId === "sudoku") {
       const g2 = document.createElement("div");
@@ -3473,17 +3527,17 @@
         });
         g2.appendChild(b);
       });
-      rowOpts.appendChild(g2);
+      filtersPanel.appendChild(g2);
 
       if (level.procedural && level.blanks) {
         const meta = document.createElement("span");
         meta.className = "gen-meta";
         meta.textContent = level.blanks + " blanks · " + (level.logic_label || "Unique");
-        rowOpts.appendChild(meta);
+        filtersPanel.appendChild(meta);
       }
     }
 
-    bar.appendChild(rowOpts);
+    bar.appendChild(filtersPanel);
     return bar;
   }
 
@@ -3536,6 +3590,9 @@
     hTitle.textContent = "📜 Solved Log (" + solvedLog.length + ")";
     head.appendChild(hTitle);
 
+    const headRight = document.createElement("div");
+    headRight.className = "drawer-head-right";
+
     const filterGrp = document.createElement("div");
     filterGrp.className = "gen-group";
     [
@@ -3554,7 +3611,21 @@
       });
       filterGrp.appendChild(fb);
     });
-    head.appendChild(filterGrp);
+    headRight.appendChild(filterGrp);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "drawer-close-btn";
+    closeBtn.setAttribute("aria-label", "Close solved log");
+    closeBtn.textContent = "✕";
+    closeBtn.addEventListener("click", function () {
+      state.activePanel = null;
+      SoundFX.drawer();
+      render();
+    });
+    headRight.appendChild(closeBtn);
+
+    head.appendChild(headRight);
     card.appendChild(head);
 
     const todayStr = todayISO();
@@ -3614,16 +3685,261 @@
 
     root.innerHTML = "";
 
-    // 1. Topbar (module tabs + corner star badge + utility icons)
+    // 1. Two-level App Header (Row 1: brand / progress / account / menu; Row 2: 5 topic tabs)
+    const header = document.createElement("header");
+    header.className = "app-header";
+
     const topbar = document.createElement("div");
     topbar.className = "topbar";
 
-    const modTabs = document.createElement("div");
+    const topLeft = document.createElement("div");
+    topLeft.className = "topbar-left";
+
+    const brand = document.createElement("div");
+    brand.className = "brand-mark";
+    brand.innerHTML = "<span class='brand-ico'>🦉</span><span class='brand-name'>Logic Lab</span>";
+    topLeft.appendChild(brand);
+
+    const progCluster = document.createElement("div");
+    progCluster.className = "progress-cluster";
+
+    // Corner Total Stars + Next Milestone Progress Pill
+    const totalStars = Math.max(0, Number(rewards.totalStars) || 0);
+    const msInfo = (RW && RW.getNextMilestone)
+      ? RW.getNextMilestone(totalStars, rewards.claimedMilestones)
+      : { target: 10, bonus: 3, pct: Math.min(100, Math.round((totalStars / 10) * 100)) };
+    const starBtn = document.createElement("button");
+    starBtn.type = "button";
+    starBtn.className = "star-pill" + (state.activePanel === "stars" ? " on" : "") + (anim && anim.type === "star_pop" ? " star-pop" : "");
+    starBtn.title = "Total stars, next milestone (+" + msInfo.bonus + "★ bonus) & Star Calendar";
+    starBtn.innerHTML = "<span class='sp-txt'>⭐ " + totalStars + " <span class='sp-next'>→ " + msInfo.target + "</span></span>" +
+      "<span class='sp-bar'><span class='sp-fill' style='width:" + msInfo.pct + "%'></span></span>";
+    starBtn.addEventListener("click", function () {
+      togglePanel("stars", "stars");
+    });
+    progCluster.appendChild(starBtn);
+
+    // Achievements Board Trophy Button
+    const unseenAch = Number(rewards.unseenAchCount) || 0;
+    const achBtn = document.createElement("button");
+    achBtn.type = "button";
+    achBtn.className = "icon-btn ach-btn" + (state.activePanel === "ach" ? " on" : "") + (unseenAch > 0 ? " has-badge" : "");
+    achBtn.title = "Achievements Board";
+    achBtn.setAttribute("aria-label", "Achievements Board");
+    achBtn.textContent = "🏆";
+    if (unseenAch > 0) {
+      const dot = document.createElement("span");
+      dot.className = "badge-dot";
+      dot.textContent = unseenAch > 9 ? "9+" : String(unseenAch);
+      achBtn.appendChild(dot);
+    }
+    achBtn.addEventListener("click", function () {
+      togglePanel("ach", "ach");
+    });
+    progCluster.appendChild(achBtn);
+
+    topLeft.appendChild(progCluster);
+    topbar.appendChild(topLeft);
+
+    const utils = document.createElement("div");
+    utils.className = "util-icons";
+
+    if (LA && LA.isAvailable && LA.isAvailable()) {
+      const authWrap = document.createElement("div");
+      authWrap.className = "auth-controls";
+      const curUser = LA.getUser();
+      if (curUser) {
+        const syncSt = LA.getSyncStatus ? LA.getSyncStatus() : "idle";
+        const syncLabel = syncSt === "saving"
+          ? "Saving progress…"
+          : (syncSt === "saved" ? "Progress synced" : (syncSt === "error" ? "Sync error (saved locally)" : "Cloud sync active"));
+
+        const accAnchor = document.createElement("div");
+        accAnchor.className = "popover-anchor";
+
+        const userPill = document.createElement("button");
+        userPill.type = "button";
+        userPill.className = "auth-user-pill" + (state.activePanel === "account" ? " on" : "");
+        userPill.setAttribute("aria-haspopup", "menu");
+        userPill.setAttribute("aria-expanded", state.activePanel === "account" ? "true" : "false");
+        userPill.title = curUser.username + " — " + syncLabel;
+
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "auth-user-name";
+        nameSpan.textContent = "👤 " + curUser.username;
+        const dot = document.createElement("span");
+        dot.className = "auth-sync-dot " + syncSt;
+        userPill.appendChild(nameSpan);
+        userPill.appendChild(dot);
+        userPill.addEventListener("click", function () {
+          togglePanel("account");
+        });
+        accAnchor.appendChild(userPill);
+
+        if (state.activePanel === "account") {
+          const accPop = document.createElement("div");
+          accPop.className = "header-popover account-popover drawer-enter";
+          accPop.setAttribute("role", "menu");
+
+          const accHead = document.createElement("div");
+          accHead.className = "pop-account-head";
+          const accName = document.createElement("div");
+          accName.className = "pop-account-name";
+          accName.textContent = "👤 " + curUser.username;
+          const accSync = document.createElement("div");
+          accSync.className = "pop-account-sync";
+          const sDot = document.createElement("span");
+          sDot.className = "auth-sync-dot " + syncSt;
+          const sTxt = document.createElement("span");
+          sTxt.textContent = syncLabel;
+          accSync.appendChild(sDot);
+          accSync.appendChild(sTxt);
+          accHead.appendChild(accName);
+          accHead.appendChild(accSync);
+          accPop.appendChild(accHead);
+
+          const div1 = document.createElement("div");
+          div1.className = "pop-divider";
+          accPop.appendChild(div1);
+
+          const outBtn = document.createElement("button");
+          outBtn.type = "button";
+          outBtn.className = "pop-item pop-danger";
+          outBtn.setAttribute("role", "menuitem");
+          outBtn.textContent = "Sign out";
+          outBtn.addEventListener("click", function () {
+            state.activePanel = null;
+            SoundFX.click();
+            LA.signOut();
+          });
+          accPop.appendChild(outBtn);
+
+          accAnchor.appendChild(accPop);
+        }
+
+        authWrap.appendChild(accAnchor);
+      } else {
+        const inBtn = document.createElement("button");
+        inBtn.type = "button";
+        inBtn.className = "auth-btn auth-btn-primary";
+        inBtn.textContent = "Sign in";
+        inBtn.addEventListener("click", function () {
+          state.activePanel = null;
+          SoundFX.click();
+          render();
+          LA.openModal("signin");
+        });
+        authWrap.appendChild(inBtn);
+      }
+      utils.appendChild(authWrap);
+    }
+
+    // Unified Settings / More menu popover
+    const isDark = getTheme() === "dark";
+    const menuAnchor = document.createElement("div");
+    menuAnchor.className = "popover-anchor";
+
+    const menuBtn = document.createElement("button");
+    menuBtn.type = "button";
+    const menuActive = state.activePanel === "menu" || state.activePanel === "parent" || state.activePanel === "log";
+    menuBtn.className = "icon-btn menu-btn" + (menuActive ? " on" : "");
+    menuBtn.setAttribute("aria-label", "Menu & settings");
+    menuBtn.setAttribute("aria-haspopup", "menu");
+    menuBtn.setAttribute("aria-expanded", state.activePanel === "menu" ? "true" : "false");
+    menuBtn.title = "Settings, Parent Guide & Solved Log";
+    menuBtn.textContent = "⚙️";
+    menuBtn.addEventListener("click", function () {
+      togglePanel("menu");
+    });
+    menuAnchor.appendChild(menuBtn);
+
+    if (state.activePanel === "menu") {
+      const pop = document.createElement("div");
+      pop.className = "header-popover settings-popover drawer-enter";
+      pop.setAttribute("role", "menu");
+
+      const soundItem = document.createElement("button");
+      soundItem.type = "button";
+      soundItem.className = "pop-item";
+      soundItem.setAttribute("role", "menuitemcheckbox");
+      soundItem.setAttribute("aria-checked", SoundFX.enabled ? "true" : "false");
+      soundItem.innerHTML =
+        "<span class='pop-item-lbl'>" + (SoundFX.enabled ? "🔊" : "🔇") + " Sound Effects</span>" +
+        "<span class='pop-toggle" + (SoundFX.enabled ? " on" : "") + "'>" + (SoundFX.enabled ? "On" : "Off") + "</span>";
+      soundItem.addEventListener("click", function () {
+        SoundFX.setEnabled(!SoundFX.enabled);
+        if (SoundFX.enabled) SoundFX.click();
+        state.activePanel = "menu";
+        render();
+      });
+      pop.appendChild(soundItem);
+
+      const themeItem = document.createElement("button");
+      themeItem.type = "button";
+      themeItem.className = "pop-item";
+      themeItem.setAttribute("role", "menuitemcheckbox");
+      themeItem.setAttribute("aria-checked", isDark ? "true" : "false");
+      themeItem.innerHTML =
+        "<span class='pop-item-lbl'>" + (isDark ? "🌙 Dark Theme" : "☀️ Light Theme") + "</span>" +
+        "<span class='pop-toggle" + (isDark ? " on" : "") + "'>" + (isDark ? "Dark" : "Light") + "</span>";
+      themeItem.addEventListener("click", function () {
+        applyTheme(isDark ? "light" : "dark");
+        SoundFX.click();
+        state.activePanel = "menu";
+        render();
+      });
+      pop.appendChild(themeItem);
+
+      const divider = document.createElement("div");
+      divider.className = "pop-divider";
+      pop.appendChild(divider);
+
+      const parentItem = document.createElement("button");
+      parentItem.type = "button";
+      parentItem.className = "pop-item";
+      parentItem.setAttribute("role", "menuitem");
+      parentItem.innerHTML = "<span class='pop-item-lbl'>👨‍👧 Parent Co-Play Guide</span><span class='pop-arrow'>›</span>";
+      parentItem.addEventListener("click", function () {
+        state.activePanel = "parent";
+        SoundFX.drawer();
+        triggerAnim("drawer_open", "parent");
+        render();
+      });
+      pop.appendChild(parentItem);
+
+      const logItem = document.createElement("button");
+      logItem.type = "button";
+      logItem.className = "pop-item";
+      logItem.setAttribute("role", "menuitem");
+      logItem.innerHTML = "<span class='pop-item-lbl'>📜 Solved Log</span><span class='pop-count'>" + solvedLog.length + "</span>";
+      logItem.addEventListener("click", function () {
+        state.activePanel = "log";
+        SoundFX.drawer();
+        triggerAnim("drawer_open", "log");
+        render();
+      });
+      pop.appendChild(logItem);
+
+      menuAnchor.appendChild(pop);
+    }
+
+    utils.appendChild(menuAnchor);
+    topbar.appendChild(utils);
+    header.appendChild(topbar);
+
+    // Row 2: 5 topic tabs
+    const modTabs = document.createElement("nav");
     modTabs.className = "mod-tabs";
+    modTabs.setAttribute("aria-label", "Puzzle topics");
     E.MODULES.forEach(function (m) {
       const btn = document.createElement("button");
+      btn.type = "button";
       btn.className = "mod-tab" + (m.id === state.moduleId ? " active" : "");
-      btn.textContent = m.icon + " " + m.title;
+      const shortLbl = MODULE_SHORT_LABELS[m.id] || m.title;
+      btn.innerHTML =
+        "<span class='mod-ico'>" + m.icon + "</span>" +
+        "<span class='mod-lbl-full'>" + m.title + "</span>" +
+        "<span class='mod-lbl-short'>" + shortLbl + "</span>";
       btn.addEventListener("click", function () {
         if (PG && PG.isProceduralModule(m.id)) {
           startProcedural(m.id);
@@ -3636,207 +3952,22 @@
       });
       modTabs.appendChild(btn);
     });
-    topbar.appendChild(modTabs);
+    header.appendChild(modTabs);
+    root.appendChild(header);
 
-    const utils = document.createElement("div");
-    utils.className = "util-icons";
-
-    // Corner Total Stars + Next Milestone Progress Pill
-    const totalStars = Math.max(0, Number(rewards.totalStars) || 0);
-    const msInfo = (RW && RW.getNextMilestone)
-      ? RW.getNextMilestone(totalStars, rewards.claimedMilestones)
-      : { target: 10, bonus: 3, pct: Math.min(100, Math.round((totalStars / 10) * 100)) };
-    const starBtn = document.createElement("button");
-    starBtn.type = "button";
-    starBtn.className = "star-pill" + (state.starsOpen ? " on" : "") + (anim && anim.type === "star_pop" ? " star-pop" : "");
-    starBtn.title = "Total stars, next milestone (+" + msInfo.bonus + "★ bonus) & Star Calendar";
-    starBtn.innerHTML = "<span class='sp-txt'>⭐ " + totalStars + " <span class='sp-next'>→ " + msInfo.target + "</span></span>" +
-      "<span class='sp-bar'><span class='sp-fill' style='width:" + msInfo.pct + "%'></span></span>";
-    starBtn.addEventListener("click", function () {
-      state.starsOpen = !state.starsOpen;
-      if (state.starsOpen) state.achOpen = false;
-      SoundFX.drawer();
-      if (state.starsOpen) triggerAnim("drawer_open", "stars");
-      render();
-    });
-    utils.appendChild(starBtn);
-
-    // Achievements Board Trophy Button
-    const unseenAch = Number(rewards.unseenAchCount) || 0;
-    const achBtn = document.createElement("button");
-    achBtn.type = "button";
-    achBtn.className = "icon-btn ach-btn" + (state.achOpen ? " on" : "") + (unseenAch > 0 ? " has-badge" : "");
-    achBtn.title = "Achievements Board";
-    achBtn.textContent = "🏆";
-    if (unseenAch > 0) {
-      const dot = document.createElement("span");
-      dot.className = "badge-dot";
-      dot.textContent = unseenAch > 9 ? "9+" : String(unseenAch);
-      achBtn.appendChild(dot);
-    }
-    achBtn.addEventListener("click", function () {
-      state.achOpen = !state.achOpen;
-      if (state.achOpen) {
-        state.starsOpen = false;
-        if (rewards.unseenAchCount > 0) {
-          rewards.unseenAchCount = 0;
-          persistRewards();
-        }
-        triggerAnim("drawer_open", "ach");
-      }
-      SoundFX.drawer();
-      render();
-    });
-    utils.appendChild(achBtn);
-
-    const isDark = getTheme() === "dark";
-    const themeBtn = document.createElement("button");
-    themeBtn.className = "icon-btn";
-    themeBtn.title = isDark ? "Switch to light theme" : "Switch to dark theme";
-    themeBtn.textContent = isDark ? "☀️" : "🌙";
-    themeBtn.addEventListener("click", function () {
-      applyTheme(isDark ? "light" : "dark");
-      SoundFX.click();
-      render();
-    });
-
-    const soundBtn = document.createElement("button");
-    soundBtn.className = "icon-btn" + (SoundFX.enabled ? " on" : "");
-    soundBtn.title = SoundFX.enabled ? "Mute sound" : "Turn sound on";
-    soundBtn.textContent = SoundFX.enabled ? "🔊" : "🔇";
-    soundBtn.addEventListener("click", function () {
-      SoundFX.setEnabled(!SoundFX.enabled);
-      if (SoundFX.enabled) SoundFX.click();
-      render();
-    });
-
-    const speakBtn = document.createElement("button");
-    const hdReady = VoiceBox.isNeuralReady("en");
-    speakBtn.className = "icon-btn" + (hdReady ? " hd-voice" : "");
-    speakBtn.title = "Read aloud" + (hdReady ? " (HD Neural)" : "");
-    speakBtn.textContent = "🗣️";
-    speakBtn.addEventListener("click", function () {
-      const voiceRole = level.bot_role === "clumsy" ? "clumsy" : "owl";
-      speakText(level.prompt_text, "en", voiceRole, speakBtn);
-    });
-
-    const parentBtn = document.createElement("button");
-    parentBtn.className = "icon-btn" + (state.parentOpen ? " on" : "");
-    parentBtn.title = "Parent co-play guide";
-    parentBtn.textContent = "👨‍👧";
-    parentBtn.addEventListener("click", function () {
-      state.parentOpen = !state.parentOpen;
-      SoundFX.drawer();
-      if (state.parentOpen) triggerAnim("drawer_open", "parent");
-      render();
-    });
-
-    utils.appendChild(themeBtn);
-    utils.appendChild(soundBtn);
-    utils.appendChild(speakBtn);
-    utils.appendChild(parentBtn);
-
-    if (LA && LA.isAvailable && LA.isAvailable()) {
-      const authWrap = document.createElement("div");
-      authWrap.className = "auth-controls";
-      const curUser = LA.getUser();
-      if (curUser) {
-        const syncSt = LA.getSyncStatus ? LA.getSyncStatus() : "idle";
-        const userPill = document.createElement("span");
-        userPill.className = "auth-user-pill";
-        userPill.title = syncSt === "saving"
-          ? "Saving progress…"
-          : (syncSt === "saved" ? "Progress synced" : (syncSt === "error" ? "Sync error (saved locally)" : "Signed in as " + curUser.username));
-        const dot = document.createElement("span");
-        dot.className = "auth-sync-dot " + syncSt;
-        const nameSpan = document.createElement("span");
-        nameSpan.className = "auth-user-name";
-        nameSpan.textContent = "👤 " + curUser.username;
-        userPill.appendChild(nameSpan);
-        userPill.appendChild(dot);
-
-        const outBtn = document.createElement("button");
-        outBtn.type = "button";
-        outBtn.className = "auth-btn";
-        outBtn.textContent = "Sign out";
-        outBtn.addEventListener("click", function () {
-          SoundFX.click();
-          LA.signOut();
-        });
-
-        authWrap.appendChild(userPill);
-        authWrap.appendChild(outBtn);
-      } else {
-        const inBtn = document.createElement("button");
-        inBtn.type = "button";
-        inBtn.className = "auth-btn";
-        inBtn.textContent = "Sign in";
-        inBtn.addEventListener("click", function () {
-          SoundFX.click();
-          LA.openModal("signin");
-        });
-
-        const upBtn = document.createElement("button");
-        upBtn.type = "button";
-        upBtn.className = "auth-btn auth-btn-primary";
-        upBtn.textContent = "Sign up";
-        upBtn.addEventListener("click", function () {
-          SoundFX.click();
-          LA.openModal("signup");
-        });
-
-        authWrap.appendChild(inBtn);
-        authWrap.appendChild(upBtn);
-      }
-      utils.appendChild(authWrap);
-    }
-
-    topbar.appendChild(utils);
-    root.appendChild(topbar);
-
-    // 1b. Collapsible Stars, Milestones & Star Calendar Drawer
-    if (state.starsOpen) {
+    // 1b. Collapsible mutually exclusive drawers
+    if (state.activePanel === "stars") {
       root.appendChild(renderStarsDrawer(anim));
-    }
-
-    // 1c. Collapsible Achievements Board Drawer
-    if (state.achOpen) {
+    } else if (state.activePanel === "ach") {
       root.appendChild(renderAchievementsDrawer(anim, "en"));
+    } else if (state.activePanel === "log") {
+      root.appendChild(renderLogDrawer(anim));
     }
 
-    // 2. Navigator bar (Endless Log bar for Logic modules)
-    const navRow = document.createElement("div");
-    navRow.className = "nav-row";
-
-    if (isProcMod) {
-      const modSolvedCount = solvedLog.filter(function (e) { return e.module === state.moduleId; }).length;
-      const logBtn = document.createElement("button");
-      logBtn.type = "button";
-      logBtn.className = "nav-pill" + (state.logOpen ? " open" : "");
-      logBtn.textContent = "📜 Solved Log (" + modSolvedCount + ")" + (state.logOpen ? " ▲" : " ▼");
-      logBtn.addEventListener("click", function () {
-        state.logOpen = !state.logOpen;
-        SoundFX.drawer();
-        if (state.logOpen) triggerAnim("drawer_open", "log");
-        render();
-      });
-      navRow.appendChild(logBtn);
-
-      const modeBadge = document.createElement("div");
-      modeBadge.className = "progress-badge" + (state.replayingFromLog ? " replay-badge" : "");
-      if (state.replayingFromLog) {
-        modeBadge.textContent = "📜 Replaying solved";
-      } else {
-        const nextRew = getNextStarReward(state.moduleId, level.difficulty);
-        modeBadge.textContent = "🎲 +" + nextRew + "⭐ this puzzle";
-      }
-      navRow.appendChild(modeBadge);
-      root.appendChild(navRow);
-
-      if (state.logOpen) {
-        root.appendChild(renderLogDrawer(anim));
-      }
-    } else {
+    // 2. Navigator bar (static non-procedural fallback only; procedural Solved Log lives in ⚙️ menu)
+    if (!isProcMod) {
+      const navRow = document.createElement("div");
+      navRow.className = "nav-row";
       const navCtrl = document.createElement("div");
       navCtrl.className = "nav-controls";
 
@@ -3851,14 +3982,11 @@
       });
 
       const mapBtn = document.createElement("button");
-      mapBtn.className = "nav-pill" + (state.mapOpen ? " open" : "");
-      mapBtn.textContent = "Level " + (modIdx + 1) + " / " + modLevels.length + " · " + "★".repeat(level.difficulty) + (state.mapOpen ? " ▲" : " ▼");
+      mapBtn.className = "nav-pill" + (state.activePanel === "map" ? " open" : "");
+      mapBtn.textContent = "Level " + (modIdx + 1) + " / " + modLevels.length + " · " + "★".repeat(level.difficulty) + (state.activePanel === "map" ? " ▲" : " ▼");
       mapBtn.title = "Open level map";
       mapBtn.addEventListener("click", function () {
-        state.mapOpen = !state.mapOpen;
-        SoundFX.drawer();
-        if (state.mapOpen) triggerAnim("drawer_open", "map");
-        render();
+        togglePanel("map", "map");
       });
 
       const nextIdTop = neighborLevelId(level, 1);
@@ -3890,7 +4018,7 @@
       // 2b. Collapsible 5-tier Level Map
       const mapCard = document.createElement("div");
       mapCard.className = "level-map" + (anim && anim.type === "drawer_open" && anim.key === "map" ? " drawer-enter" : "");
-      mapCard.hidden = !state.mapOpen;
+      mapCard.hidden = state.activePanel !== "map";
       [1, 2, 3, 4, 5].forEach(function (tier) {
         const tierLevels = modLevels.filter(function (l) { return l.difficulty === tier; });
         if (!tierLevels.length) return;
@@ -3924,10 +4052,24 @@
     // 3. Collapsible Parent Co-Play card
     const pCard = document.createElement("div");
     pCard.className = "parent-card" + (anim && anim.type === "drawer_open" && anim.key === "parent" ? " drawer-enter" : "");
-    pCard.hidden = !state.parentOpen;
+    pCard.hidden = state.activePanel !== "parent";
+    const pHead = document.createElement("div");
+    pHead.className = "parent-head";
     const pH = document.createElement("h3");
     pH.textContent = "👨‍👧 For Parents: " + level.parent_why;
-    pCard.appendChild(pH);
+    const pClose = document.createElement("button");
+    pClose.type = "button";
+    pClose.className = "drawer-close-btn";
+    pClose.setAttribute("aria-label", "Close parent guide");
+    pClose.textContent = "✕";
+    pClose.addEventListener("click", function () {
+      state.activePanel = null;
+      SoundFX.drawer();
+      render();
+    });
+    pHead.appendChild(pH);
+    pHead.appendChild(pClose);
+    pCard.appendChild(pHead);
     const pUl = document.createElement("ul");
     (level.parent_questions || []).forEach(function (q) {
       const li = document.createElement("li");
@@ -3941,7 +4083,7 @@
     pCard.appendChild(pTip);
     root.appendChild(pCard);
 
-    // 4. Prompt bubble
+    // 4. Prompt bubble (with contextual Read Aloud button)
     const isClumsy = level.bot_role === "clumsy";
     const isLevelEnter = !!(anim && anim.type === "level_enter");
     const prompt = document.createElement("div");
@@ -3961,6 +4103,22 @@
     dPill.textContent = "★".repeat(level.difficulty);
     pTitle.appendChild(tSpan);
     pTitle.appendChild(dPill);
+    if (state.replayingFromLog) {
+      const pracPill = document.createElement("span");
+      pracPill.className = "practice-pill";
+      pracPill.textContent = "📜 Practice";
+      pTitle.appendChild(pracPill);
+      if (isProcMod) {
+        const exitBtn = document.createElement("button");
+        exitBtn.type = "button";
+        exitBtn.className = "practice-exit-btn";
+        exitBtn.textContent = "🎲 New";
+        exitBtn.addEventListener("click", function () {
+          startProcedural(state.moduleId);
+        });
+        pTitle.appendChild(exitBtn);
+      }
+    }
 
     const pText = document.createElement("p");
     pText.className = "prompt-text";
@@ -3968,8 +4126,21 @@
     pBody.appendChild(pTitle);
     pBody.appendChild(pText);
 
+    const hdReady = VoiceBox.isNeuralReady("en");
+    const speakBtn = document.createElement("button");
+    speakBtn.type = "button";
+    speakBtn.className = "icon-btn prompt-speak-btn" + (hdReady ? " hd-voice" : "");
+    speakBtn.setAttribute("aria-label", "Read aloud");
+    speakBtn.title = "Read aloud" + (hdReady ? " (HD Neural)" : "");
+    speakBtn.textContent = "🗣️";
+    speakBtn.addEventListener("click", function () {
+      const voiceRole = level.bot_role === "clumsy" ? "clumsy" : "owl";
+      speakText(level.prompt_text, "en", voiceRole, speakBtn);
+    });
+
     prompt.appendChild(av);
     prompt.appendChild(pBody);
+    prompt.appendChild(speakBtn);
     root.appendChild(prompt);
 
     if (isProcMod) {
@@ -4270,8 +4441,21 @@
     root.appendChild(bCard);
   }
 
-  // Optional laptop keyboard input for Sudoku levels
+  // Close popovers when clicking outside
+  document.addEventListener("pointerdown", function (ev) {
+    if (state.activePanel !== "menu" && state.activePanel !== "account") return;
+    if (ev.target && ev.target.closest && ev.target.closest(".popover-anchor")) return;
+    state.activePanel = null;
+    render();
+  });
+
+  // Escape closes open header panels/popovers; laptop keyboard input for Sudoku levels
   window.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && state.activePanel) {
+      state.activePanel = null;
+      render();
+      return;
+    }
     const level = getActiveLevel();
     if (!level || level.family !== "sudoku" || !state.selectedSudokuCell || state.replayActive) return;
     if (ev.key === "Backspace" || ev.key === "Delete") {
