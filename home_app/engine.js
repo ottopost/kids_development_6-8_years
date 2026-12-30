@@ -305,6 +305,7 @@
           heavy_index: level.default_heavy_index,
           left_balls: [],
           right_balls: [],
+          safe_balls: [],
           weighings_used: 0,
           log: [],
           last_tilt: null,
@@ -317,6 +318,7 @@
         checked: false,
         last_tilt: null,
         last_note: null,
+        history: [],
         attempts: 0,
         notice: "",
       };
@@ -383,8 +385,15 @@
     }
     if (goal.exact_removed !== undefined) {
       const rOk = removed.length === goal.exact_removed && (!goal.no_additions || added.length === 0);
+      const rOver = removed.length > goal.exact_removed;
       ok = ok && rOk;
-      checks.push({ label: "Removed: " + removed.length + "/" + goal.exact_removed, ok: rOk });
+      checks.push({ label: "Removed: " + removed.length + "/" + goal.exact_removed, ok: rOk, over: rOver });
+    }
+    if (goal.exact_moves !== undefined) {
+      const movesUsed = Math.max(added.length, removed.length);
+      if (movesUsed > goal.exact_moves) {
+        checks.push({ label: "Moves: " + movesUsed + "/" + goal.exact_moves, ok: false, over: true });
+      }
     }
     if (goal.exact_total_squares !== undefined) {
       const sOk = squares.length === goal.exact_total_squares;

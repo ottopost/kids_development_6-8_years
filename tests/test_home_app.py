@@ -220,13 +220,13 @@ class TestHomeApp(unittest.TestCase):
         for token in ("PuzzleGen", "StarEconomy", "generateMatchsticks", "generateSymmetry", "generateScales", "generateRobot", "getNextStarReward"):
             self.assertIn(token, gen_js, f"Missing {token} in generators.js")
         rewards_js = (HOME_APP / "rewards.js").read_text(encoding="utf-8")
-        for token in ("MILESTONE_LADDER", "ACHIEVEMENTS", "isTrialModule", "robot_coder", "getNextMilestone", "claimMilestones", "renderCalendar", "renderStarsCalendarDrawer", "renderAchievementsBoard", "showCelebrationQueue"):
+        for token in ("ACH_VERSION", "MILESTONE_LADDER", "ACHIEVEMENTS", "isTrialModule", "robot_coder", "getNextMilestone", "claimMilestones", "renderCalendar", "renderStarsCalendarDrawer", "renderAchievementsBoard", "showCelebrationQueue"):
             self.assertIn(token, rewards_js, f"Missing {token} in rewards.js")
         app_js = (HOME_APP / "app.js").read_text(encoding="utf-8")
         for token in ("VoiceBox", "AUDIO_MANIFEST", "LogicAuth", "startProcedural", "gen-bar", "logic_lab_session_v1", "logic_lab_solved_log_v1", "star-pill", "log-drawer", "window.Rewards", "ach-btn", "renderAchievementsDrawer", "auth-controls", "app-header", "header-popover", "prompt-speak-btn", "gen-filter-btn"):
             self.assertIn(token, app_js, f"Missing {token} in app.js")
         style_css = (HOME_APP / "style.css").read_text(encoding="utf-8")
-        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer", ".cal-grid", ".ms-card", ".ach-board", ".reward-overlay", "@keyframes medalFlip", "@keyframes raySpin", ".auth-controls", ".auth-modal", ".app-header", ".header-popover", ".prompt-speak-btn", ".gen-filter-btn"):
+        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer", ".cal-grid", ".ms-card", ".ach-board", ".reward-toast", "@keyframes toastIn", "@keyframes targetCatch", ".ach-prog", ".same-sym", ".error-step", ".auth-controls", ".auth-modal", ".app-header", ".header-popover", ".prompt-speak-btn", ".gen-filter-btn"):
             self.assertIn(token, style_css, f"Missing {token} in style.css")
 
     def test_static_audio_manifest_complete(self) -> None:
@@ -254,13 +254,13 @@ class TestHomeApp(unittest.TestCase):
         # Every achievement speak_en must be present
         rewards_src = (HOME_APP / "rewards.js").read_text(encoding="utf-8")
         speak_lines = re.findall(r'speak_en:\s*"(Achievement unlocked![^"]+)"', rewards_src)
-        self.assertEqual(len(speak_lines), 18)
+        self.assertEqual(len(speak_lines), 14)
         for line in speak_lines:
             k = f"owl|{tts_server.strip_emojis(line)}"
             self.assertIn(k, manifest, f"Missing achievement audio: {k}")
 
         # Fixed milestone celebration lines must be present
-        for target, bonus in ((10, 3), (25, 5), (50, 8), (100, 12), (175, 15), (250, 20), (350, 25), (500, 35)):
+        for target, bonus in ((25, 5), (75, 10), (150, 15), (300, 25), (500, 40)):
             k = f"owl|Milestone reached! {target} stars! You earned a bonus of {bonus} extra stars!"
             self.assertIn(k, manifest, f"Missing milestone audio: {k}")
 

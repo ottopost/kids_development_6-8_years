@@ -6,19 +6,17 @@
   "use strict";
 
   const STORAGE_KEY = "logic_lab_rewards_v1";
+  const ACH_VERSION = 2;
 
   const MILESTONE_LADDER = [
-    { target: 10, bonus: 3 },
     { target: 25, bonus: 5 },
-    { target: 50, bonus: 8 },
-    { target: 100, bonus: 12 },
-    { target: 175, bonus: 15 },
-    { target: 250, bonus: 20 },
-    { target: 350, bonus: 25 },
-    { target: 500, bonus: 35 },
+    { target: 75, bonus: 10 },
+    { target: 150, bonus: 15 },
+    { target: 300, bonus: 25 },
+    { target: 500, bonus: 40 },
   ];
-  const ENDLESS_STEP = 200;
-  const ENDLESS_BONUS = 40;
+  const ENDLESS_STEP = 250;
+  const ENDLESS_BONUS = 50;
 
   const LOGIC_MODULES = ["matchsticks", "symmetry", "scales", "sudoku", "robot"];
   const TRIAL_MODULES = new Set();
@@ -85,178 +83,73 @@
   }
 
   // -------------------------------------------------------------------
-  // 18 Achievements (bilingual EN + RU voice explanations)
+  // 14 Rare Mastery Achievements (bilingual EN + RU voice explanations)
   // -------------------------------------------------------------------
   const ACHIEVEMENTS = [
     {
-      id: "first_spark",
-      icon: "✨",
-      category: "progress",
-      title: "First Spark",
-      title_ru: "Первая искра",
-      desc: "Solve your very first puzzle!",
-      desc_ru: "Реши свою самую первую задачку!",
-      speak_en: "Achievement unlocked! First Spark! You solved your very first puzzle and started your adventure.",
-      speak_ru: "Достижение открыто! Первая искра! Ты решил свою самую первую задачку и начал большое приключение.",
-      check: function (ctx) { return ctx.totalSolved >= 1; },
-    },
-    {
-      id: "five_alive",
-      icon: "✋",
-      category: "progress",
-      title: "High Five",
-      title_ru: "Дай пять!",
-      desc: "Solve 5 puzzles.",
-      desc_ru: "Реши 5 задачек.",
-      speak_en: "Achievement unlocked! High Five! You solved five puzzles. Your brain is warming up fast!",
-      speak_ru: "Достижение открыто! Дай пять! Ты решил уже пять задачек. Отличная разминка для ума!",
-      check: function (ctx) { return ctx.totalSolved >= 5; },
-    },
-    {
-      id: "twenty_club",
+      id: "solve_30",
       icon: "🚀",
       category: "progress",
       title: "Rocket Thinker",
       title_ru: "Ракета мысли",
-      desc: "Solve 20 puzzles.",
-      desc_ru: "Реши 20 задачек.",
-      speak_en: "Achievement unlocked! Rocket Thinker! Twenty puzzles solved! You are blasting off!",
-      speak_ru: "Достижение открыто! Ракета мысли! Целых двадцать решённых задачек. Так держать!",
-      check: function (ctx) { return ctx.totalSolved >= 20; },
+      desc: "Solve 30 puzzles.",
+      desc_ru: "Реши 30 задачек.",
+      speak_en: "Achievement unlocked! Rocket Thinker! Thirty puzzles solved. You are building real brain power!",
+      speak_ru: "Достижение открыто! Ракета мысли! Целых тридцать решённых задачек. Так держать!",
+      progress: function (ctx) { return { cur: Math.min(30, ctx.totalSolved), max: 30 }; },
+      check: function (ctx) { return ctx.totalSolved >= 30; },
     },
     {
-      id: "fifty_legend",
+      id: "solve_150",
       icon: "👑",
       category: "progress",
       title: "Puzzle Legend",
       title_ru: "Легенда загадок",
-      desc: "Solve 50 puzzles.",
-      desc_ru: "Реши 50 задачек.",
-      speak_en: "Achievement unlocked! Puzzle Legend! Fifty puzzles solved! You earned the golden crown!",
-      speak_ru: "Достижение открыто! Легенда загадок! Пятьдесят решённых задачек! Золотая корона твоя!",
-      check: function (ctx) { return ctx.totalSolved >= 50; },
+      desc: "Solve 150 puzzles.",
+      desc_ru: "Реши 150 задачек.",
+      speak_en: "Achievement unlocked! Puzzle Legend! One hundred and fifty puzzles solved! You earned the golden crown!",
+      speak_ru: "Достижение открыто! Легенда загадок! Сто пятьдесят решённых задачек! Золотая корона твоя!",
+      progress: function (ctx) { return { cur: Math.min(150, ctx.totalSolved), max: 150 }; },
+      check: function (ctx) { return ctx.totalSolved >= 150; },
     },
     {
-      id: "star_25",
-      icon: "⭐",
+      id: "star_500",
+      icon: "🌌",
       category: "stars",
-      title: "Star Gatherer",
-      title_ru: "Собиратель звёзд",
-      desc: "Collect 25 total stars.",
-      desc_ru: "Собери 25 звёзд всего.",
-      speak_en: "Achievement unlocked! Star Gatherer! You collected twenty-five shining stars!",
-      speak_ru: "Достижение открыто! Собиратель звёзд! Ты собрал двадцать пять ярких звёздочек!",
-      check: function (ctx) { return ctx.totalStars >= 25; },
+      title: "Galaxy Legend",
+      title_ru: "Легенда галактики",
+      desc: "Collect 500 total stars.",
+      desc_ru: "Собери 500 звёзд всего.",
+      speak_en: "Achievement unlocked! Galaxy Legend! Five hundred shining stars collected. What a constellation!",
+      speak_ru: "Достижение открыто! Легенда галактики! Пятьсот ярких звёздочек. Целая галактика!",
+      progress: function (ctx) { return { cur: Math.min(500, ctx.totalStars), max: 500 }; },
+      check: function (ctx) { return ctx.totalStars >= 500; },
     },
     {
-      id: "star_100",
-      icon: "🌟",
+      id: "days_7",
+      icon: "📅",
       category: "stars",
-      title: "Hundred Star Hero",
-      title_ru: "Герой ста звёзд",
-      desc: "Collect 100 total stars.",
-      desc_ru: "Собери 100 звёзд всего.",
-      speak_en: "Achievement unlocked! Hundred Star Hero! You reached one hundred stars. What a constellation!",
-      speak_ru: "Достижение открыто! Герой ста звёзд! У тебя уже сто звёздочек. Целое созвездие!",
-      check: function (ctx) { return ctx.totalStars >= 100; },
+      title: "Seven-Day Club",
+      title_ru: "Клуб семи дней",
+      desc: "Collect stars on 7 different days.",
+      desc_ru: "Собирай звёзды в 7 разных дней.",
+      speak_en: "Achievement unlocked! Seven-Day Club! You practiced and earned stars on seven different days!",
+      speak_ru: "Достижение открыто! Клуб семи дней! Ты возвращался и учился целых семь разных дней!",
+      progress: function (ctx) { return { cur: Math.min(7, ctx.activeDays), max: 7 }; },
+      check: function (ctx) { return ctx.activeDays >= 7; },
     },
     {
-      id: "mix_three",
-      icon: "🎨",
-      category: "topics",
-      title: "Curious Explorer",
-      title_ru: "Любопытный исследователь",
-      desc: "Try 3 different topics.",
-      desc_ru: "Попробуй 3 разные темы.",
-      speak_en: "Achievement unlocked! Curious Explorer! You solved puzzles in three different topics!",
-      speak_ru: "Достижение открыто! Любопытный исследователь! Ты попробовал сразу три разные темы!",
-      check: function (ctx) { return countDistinctModules(ctx) >= 3; },
-    },
-    {
-      id: "all_five_logic",
-      icon: "🧠",
-      category: "topics",
-      title: "Logic Master",
-      title_ru: "Мастер логики",
-      desc: "Solve one puzzle in all 5 logic topics.",
-      desc_ru: "Реши по одной задачке во всех 5 темах логики.",
-      speak_en: "Achievement unlocked! Logic Master! You conquered matchsticks, mirrors, scales, sudoku, and the robot!",
-      speak_ru: "Достижение открыто! Мастер логики! Тебе покорились спички, зеркала, весы, судоку и робот!",
-      check: function (ctx) {
-        return LOGIC_MODULES.every(function (m) { return getModuleCount(ctx, m) >= 1; });
-      },
-    },
-    {
-      id: "robot_coder",
-      icon: "⚡",
-      category: "topics",
-      title: "Code Pilot",
-      title_ru: "Пилот робота",
-      desc: "Solve 5 Lightbot puzzles.",
-      desc_ru: "Реши 5 задачек с роботом.",
-      speak_en: "Achievement unlocked! Code Pilot! You guided the robot through five courses like a real programmer!",
-      speak_ru: "Достижение открыто! Пилот робота! Ты провёл робота через пять маршрутов как настоящий программист!",
-      check: function (ctx) { return getModuleCount(ctx, "robot") >= 5; },
-    },
-    {
-      id: "brave_tier3",
-      icon: "🧗",
-      category: "skills",
-      title: "Mountain Climber",
-      title_ru: "Покоритель вершин",
-      desc: "Solve a Tier 3 or higher puzzle.",
-      desc_ru: "Реши задачку третьего уровня сложности или выше.",
-      speak_en: "Achievement unlocked! Mountain Climber! You stepped up and solved a tricky Tier 3 puzzle!",
-      speak_ru: "Достижение открыто! Покоритель вершин! Ты смело выбрал сложную задачку и справился с ней!",
-      check: function (ctx) { return ctx.maxTier >= 3; },
-    },
-    {
-      id: "tier5_hero",
-      icon: "🔥",
-      category: "skills",
-      title: "Grandmaster Flame",
-      title_ru: "Огонь грандмастера",
-      desc: "Solve a Tier 5 Master puzzle.",
-      desc_ru: "Реши задачку пятого уровня сложности.",
-      speak_en: "Achievement unlocked! Grandmaster Flame! You beat a five-star master puzzle. Unstoppable!",
-      speak_ru: "Достижение открыто! Огонь грандмастера! Ты одолел самую сложную пятизвёздочную задачу!",
-      check: function (ctx) { return ctx.maxTier >= 5; },
-    },
-    {
-      id: "sudoku_9x9",
-      icon: "🧩",
-      category: "skills",
-      title: "Grid Champion",
-      title_ru: "Чемпион сетки",
-      desc: "Solve a big 9×9 Sudoku.",
-      desc_ru: "Реши большое судоку девять на девять.",
-      speak_en: "Achievement unlocked! Grid Champion! You filled a giant nine by nine sudoku with pure logic!",
-      speak_ru: "Достижение открыто! Чемпион сетки! Ты заполнил огромное судоку девять на девять!",
-      check: function (ctx) { return !!ctx.solvedSudoku9x9; },
-    },
-    {
-      id: "clean_sweep",
-      icon: "🎯",
-      category: "skills",
-      title: "Steady Hands",
-      title_ru: "Точная рука",
-      desc: "Solve 3 puzzles in a row without pressing Reset.",
-      desc_ru: "Реши 3 задачки подряд без кнопки сброса.",
-      speak_en: "Achievement unlocked! Steady Hands! Three puzzles solved in a row without resetting once!",
-      speak_ru: "Достижение открыто! Точная рука! Три задачки подряд без единого сброса!",
-      check: function (ctx) { return ctx.bestNoResetStreak >= 3; },
-    },
-    {
-      id: "bot_fixer",
-      icon: "🤖",
-      category: "skills",
-      title: "Robot Helper",
-      title_ru: "Помощник робота",
-      desc: "Fix 3 Clumsy Bot puzzles.",
-      desc_ru: "Исправь 3 ошибки неуклюжего робота.",
-      speak_en: "Achievement unlocked! Robot Helper! You fixed three of Clumsy Bot's silly mistakes!",
-      speak_ru: "Достижение открыто! Помощник робота! Ты исправил сразу три смешные ошибки неуклюжего робота!",
-      check: function (ctx) { return ctx.clumsyFixes >= 3; },
+      id: "days_21",
+      icon: "🗓️",
+      category: "stars",
+      title: "Brain Builder",
+      title_ru: "Строитель ума",
+      desc: "Collect stars on 21 different days.",
+      desc_ru: "Собирай звёзды в 21 разный день.",
+      speak_en: "Achievement unlocked! Brain Builder! Twenty-one active days! That is a true learning habit!",
+      speak_ru: "Достижение открыто! Строитель ума! Двадцать один день практики! Настоящая привычка победителя!",
+      progress: function (ctx) { return { cur: Math.min(21, ctx.activeDays), max: 21 }; },
+      check: function (ctx) { return ctx.activeDays >= 21; },
     },
     {
       id: "stick_architect",
@@ -264,11 +157,12 @@
       category: "topics",
       title: "Stick Architect",
       title_ru: "Архитектор спичек",
-      desc: "Solve 5 Matchsticks puzzles.",
-      desc_ru: "Реши 5 задачек со спичками.",
-      speak_en: "Achievement unlocked! Stick Architect! Five matchstick shapes solved like a true builder!",
-      speak_ru: "Достижение открыто! Архитектор спичек! Пять задачек со спичками — как настоящий строитель!",
-      check: function (ctx) { return getModuleCount(ctx, "matchsticks") >= 5; },
+      desc: "Solve 25 Matchsticks puzzles.",
+      desc_ru: "Реши 25 задачек со спичками.",
+      speak_en: "Achievement unlocked! Stick Architect! Twenty-five matchstick puzzles solved like a master builder!",
+      speak_ru: "Достижение открыто! Архитектор спичек! Двадцать пять задачек со спичками — как настоящий мастер!",
+      progress: function (ctx) { return { cur: Math.min(25, getModuleCount(ctx, "matchsticks")), max: 25 }; },
+      check: function (ctx) { return getModuleCount(ctx, "matchsticks") >= 25; },
     },
     {
       id: "mirror_wizard",
@@ -276,11 +170,12 @@
       category: "topics",
       title: "Mirror Wizard",
       title_ru: "Волшебник зеркал",
-      desc: "Solve 5 Mirrors puzzles.",
-      desc_ru: "Реши 5 задачек с зеркалами.",
-      speak_en: "Achievement unlocked! Mirror Wizard! Five reflections solved with magical symmetry!",
-      speak_ru: "Достижение открыто! Волшебник зеркал! Пять идеальных отражений — настоящее волшебство!",
-      check: function (ctx) { return getModuleCount(ctx, "symmetry") >= 5; },
+      desc: "Solve 25 Mirrors puzzles.",
+      desc_ru: "Реши 25 задачек с зеркалами.",
+      speak_en: "Achievement unlocked! Mirror Wizard! Twenty-five reflections solved with magical symmetry!",
+      speak_ru: "Достижение открыто! Волшебник зеркал! Двадцать пять идеальных отражений!",
+      progress: function (ctx) { return { cur: Math.min(25, getModuleCount(ctx, "symmetry")), max: 25 }; },
+      check: function (ctx) { return getModuleCount(ctx, "symmetry") >= 25; },
     },
     {
       id: "scale_detective",
@@ -288,23 +183,96 @@
       category: "topics",
       title: "Balance Detective",
       title_ru: "Детектив весов",
-      desc: "Solve 5 Scales puzzles.",
-      desc_ru: "Реши 5 задачек с весами.",
-      speak_en: "Achievement unlocked! Balance Detective! You balanced and cracked five scale mysteries!",
-      speak_ru: "Достижение открыто! Детектив весов! Ты раскрыл пять секретов равновесия!",
-      check: function (ctx) { return getModuleCount(ctx, "scales") >= 5; },
+      desc: "Solve 25 Scales puzzles.",
+      desc_ru: "Реши 25 задачек с весами.",
+      speak_en: "Achievement unlocked! Balance Detective! Twenty-five scale mysteries cracked with sharp logic!",
+      speak_ru: "Достижение открыто! Детектив весов! Двадцать пять загадок равновесия раскрыто!",
+      progress: function (ctx) { return { cur: Math.min(25, getModuleCount(ctx, "scales")), max: 25 }; },
+      check: function (ctx) { return getModuleCount(ctx, "scales") >= 25; },
     },
     {
-      id: "three_day_explorer",
-      icon: "📅",
-      category: "stars",
-      title: "Three-Day Club",
-      title_ru: "Клуб трёх дней",
-      desc: "Collect stars on 3 different days.",
-      desc_ru: "Собирай звёзды в 3 разных дня.",
-      speak_en: "Achievement unlocked! Three-Day Club! You came back and learned on three different days!",
-      speak_ru: "Достижение открыто! Клуб трёх дней! Ты возвращался и играл целых три разных дня!",
-      check: function (ctx) { return ctx.activeDays >= 3; },
+      id: "robot_coder",
+      icon: "⚡",
+      category: "topics",
+      title: "Code Pilot",
+      title_ru: "Пилот робота",
+      desc: "Solve 25 Lightbot puzzles.",
+      desc_ru: "Реши 25 задачек с роботом.",
+      speak_en: "Achievement unlocked! Code Pilot! You guided the robot through twenty-five courses like a true programmer!",
+      speak_ru: "Достижение открыто! Пилот робота! Двадцать пять маршрутов пройдено как настоящий программист!",
+      progress: function (ctx) { return { cur: Math.min(25, getModuleCount(ctx, "robot")), max: 25 }; },
+      check: function (ctx) { return getModuleCount(ctx, "robot") >= 25; },
+    },
+    {
+      id: "all_five_logic",
+      icon: "🧠",
+      category: "topics",
+      title: "Logic Master",
+      title_ru: "Мастер логики",
+      desc: "Solve 10 puzzles in all 5 logic topics.",
+      desc_ru: "Реши по 10 задачек во всех 5 темах логики.",
+      speak_en: "Achievement unlocked! Logic Master! Ten puzzles solved in matchsticks, mirrors, scales, sudoku, and Lightbot!",
+      speak_ru: "Достижение открыто! Мастер логики! По десять задачек во всех пяти темах логики!",
+      progress: function (ctx) {
+        let sum = 0;
+        LOGIC_MODULES.forEach(function (m) { sum += Math.min(10, getModuleCount(ctx, m)); });
+        return { cur: sum, max: 50 };
+      },
+      check: function (ctx) {
+        return LOGIC_MODULES.every(function (m) { return getModuleCount(ctx, m) >= 10; });
+      },
+    },
+    {
+      id: "tier5_hero",
+      icon: "🔥",
+      category: "skills",
+      title: "Grandmaster Flame",
+      title_ru: "Огонь грандмастера",
+      desc: "Solve 5 Tier 5 Master puzzles.",
+      desc_ru: "Реши 5 задачек пятого уровня сложности.",
+      speak_en: "Achievement unlocked! Grandmaster Flame! You conquered five five-star master puzzles!",
+      speak_ru: "Достижение открыто! Огонь грандмастера! Пять самых сложных пятизвёздочных задач позади!",
+      progress: function (ctx) { return { cur: Math.min(5, ctx.tier5Solved), max: 5 }; },
+      check: function (ctx) { return ctx.tier5Solved >= 5; },
+    },
+    {
+      id: "clean_sweep",
+      icon: "🎯",
+      category: "skills",
+      title: "Steady Hands",
+      title_ru: "Точная рука",
+      desc: "Solve 10 puzzles in a row without Reset.",
+      desc_ru: "Реши 10 задачек подряд без кнопки сброса.",
+      speak_en: "Achievement unlocked! Steady Hands! Ten puzzles solved in a row without resetting once!",
+      speak_ru: "Достижение открыто! Точная рука! Десять задачек подряд без единого сброса!",
+      progress: function (ctx) { return { cur: Math.min(10, ctx.bestNoResetStreak), max: 10 }; },
+      check: function (ctx) { return ctx.bestNoResetStreak >= 10; },
+    },
+    {
+      id: "bot_fixer",
+      icon: "🤖",
+      category: "skills",
+      title: "Master Debugger",
+      title_ru: "Мастер отладки",
+      desc: "Fix 15 Clumsy Bot mistakes.",
+      desc_ru: "Исправь 15 ошибок неуклюжего робота.",
+      speak_en: "Achievement unlocked! Master Debugger! You fixed fifteen of Clumsy Bot's silly mistakes!",
+      speak_ru: "Достижение открыто! Мастер отладки! Пятнадцать ошибок неуклюжего робота исправлено!",
+      progress: function (ctx) { return { cur: Math.min(15, ctx.clumsyFixes), max: 15 }; },
+      check: function (ctx) { return ctx.clumsyFixes >= 15; },
+    },
+    {
+      id: "sudoku_9x9",
+      icon: "🧩",
+      category: "skills",
+      title: "Grid Champion",
+      title_ru: "Чемпион сетки",
+      desc: "Solve 3 giant 9×9 Sudokus.",
+      desc_ru: "Реши 3 больших судоку девять на девять.",
+      speak_en: "Achievement unlocked! Grid Champion! You solved three giant nine by nine sudokus with pure logic!",
+      speak_ru: "Достижение открыто! Чемпион сетки! Целых три больших судоку девять на девять!",
+      progress: function (ctx) { return { cur: Math.min(3, ctx.sudoku9x9Count), max: 3 }; },
+      check: function (ctx) { return ctx.sudoku9x9Count >= 3; },
     },
   ];
 
@@ -452,6 +420,7 @@
   function defaultRewards(legacyTotalStars) {
     const startStars = Math.max(0, Number(legacyTotalStars) || 0);
     return {
+      achVersion: ACH_VERSION,
       totalStars: startStars,
       dailyStars: {},
       claimedMilestones: [],
@@ -463,6 +432,8 @@
       bestNoResetStreak: 0,
       clumsyFixes: 0,
       solvedSudoku9x9: false,
+      sudoku9x9Count: 0,
+      tier5Solved: 0,
       maxTier: 0,
       moduleCounts: {},
       totalSolved: 0,
@@ -471,23 +442,35 @@
 
   function seedStatsFromLog(rewards, solvedLog) {
     if (!Array.isArray(solvedLog) || !solvedLog.length) return rewards;
-    if ((Number(rewards.totalSolved) || 0) > 0) return rewards;
+    const needTotal = (Number(rewards.totalSolved) || 0) === 0;
+    const needNewCounters = (Number(rewards.tier5Solved) || 0) === 0 && (Number(rewards.sudoku9x9Count) || 0) === 0;
+    if (!needTotal && !needNewCounters) return rewards;
     let maxTier = Number(rewards.maxTier) || 0;
-    const modCounts = Object.assign({}, rewards.moduleCounts || {});
+    const modCounts = needTotal ? Object.assign({}, rewards.moduleCounts || {}) : (rewards.moduleCounts || {});
     let solved9 = !!rewards.solvedSudoku9x9;
+    let sudoku9Count = Number(rewards.sudoku9x9Count) || 0;
+    let tier5Count = Number(rewards.tier5Solved) || 0;
     let counted = 0;
     solvedLog.forEach(function (entry) {
       if (!entry || isTrialModule(entry.module)) return;
       counted++;
       const t = Number(entry.difficulty) || 1;
       if (t > maxTier) maxTier = t;
-      if (entry.module) modCounts[entry.module] = (Number(modCounts[entry.module]) || 0) + 1;
-      if (entry.module === "sudoku" && entry.level && Number(entry.level.size) === 9) solved9 = true;
+      if (needNewCounters && t >= 5) tier5Count++;
+      if (needTotal && entry.module) modCounts[entry.module] = (Number(modCounts[entry.module]) || 0) + 1;
+      if (entry.module === "sudoku" && entry.level && Number(entry.level.size) === 9) {
+        solved9 = true;
+        if (needNewCounters) sudoku9Count++;
+      }
     });
-    rewards.totalSolved = counted;
+    if (needTotal) {
+      rewards.totalSolved = counted;
+      rewards.moduleCounts = modCounts;
+    }
     rewards.maxTier = maxTier;
-    rewards.moduleCounts = modCounts;
     rewards.solvedSudoku9x9 = solved9;
+    rewards.tier5Solved = Math.max(Number(rewards.tier5Solved) || 0, tier5Count);
+    rewards.sudoku9x9Count = Math.max(Number(rewards.sudoku9x9Count) || 0, sudoku9Count);
     return rewards;
   }
 
@@ -521,12 +504,22 @@
     }
 
     const base = defaultRewards(0);
+    const prevAchVersion = Number(r.achVersion) || 0;
     r = Object.assign(base, r);
     if (!r.dailyStars || typeof r.dailyStars !== "object") r.dailyStars = {};
     if (!Array.isArray(r.claimedMilestones)) r.claimedMilestones = [];
     if (!r.unlockedAchievements || typeof r.unlockedAchievements !== "object") r.unlockedAchievements = {};
     if (!r.segmentCounts || typeof r.segmentCounts !== "object") r.segmentCounts = {};
     if (!r.moduleCounts || typeof r.moduleCounts !== "object") r.moduleCounts = {};
+
+    // Clean one-time achievement reset when migrating to v2 hard mastery medals
+    // (preserves totalStars, dailyStars calendar, claimedMilestones, and stats)
+    if (prevAchVersion < ACH_VERSION) {
+      r.achVersion = ACH_VERSION;
+      r.unlockedAchievements = {};
+      r.unseenAchCount = 0;
+      saveRewards(r);
+    }
 
     // Daily freshness reset for diminishing returns (does NOT wipe stars, calendar, or achievements)
     if (r.segmentDate !== today) {
@@ -551,12 +544,15 @@
   }
 
   function buildCheckContext(rewards) {
+    const s9Count = Number(rewards.sudoku9x9Count) || (rewards.solvedSudoku9x9 ? 1 : 0);
     return {
       totalStars: Number(rewards.totalStars) || 0,
       totalSolved: Number(rewards.totalSolved) || 0,
       maxTier: Number(rewards.maxTier) || 0,
+      tier5Solved: Number(rewards.tier5Solved) || 0,
       moduleCounts: rewards.moduleCounts || {},
-      solvedSudoku9x9: !!rewards.solvedSudoku9x9,
+      solvedSudoku9x9: !!rewards.solvedSudoku9x9 || s9Count > 0,
+      sudoku9x9Count: s9Count,
       bestNoResetStreak: Number(rewards.bestNoResetStreak) || 0,
       clumsyFixes: Number(rewards.clumsyFixes) || 0,
       activeDays: countActiveDays(rewards.dailyStars),
@@ -607,8 +603,10 @@
     rewards.totalStars = (Number(rewards.totalStars) || 0) + stars;
     rewards.totalSolved = (Number(rewards.totalSolved) || 0) + 1;
     if (tier > (Number(rewards.maxTier) || 0)) rewards.maxTier = tier;
+    if (tier >= 5) rewards.tier5Solved = (Number(rewards.tier5Solved) || 0) + 1;
     rewards.moduleCounts[modId] = (Number(rewards.moduleCounts[modId]) || 0) + 1;
     if (modId === "sudoku" && Number(level && level.size) === 9) {
+      rewards.sudoku9x9Count = (Number(rewards.sudoku9x9Count) || 0) + 1;
       rewards.solvedSudoku9x9 = true;
     }
     if (level && level.bot_role === "clumsy") {
@@ -873,6 +871,7 @@
 
     const grid = document.createElement("div");
     grid.className = "ach-grid";
+    const ctx = buildCheckContext(rewards);
     const shown = ACHIEVEMENTS.filter(function (a) { return filter === "all" || a.category === filter; });
     shown.forEach(function (ach) {
       const isOpen = !!unlockedMap[ach.id];
@@ -881,10 +880,21 @@
       tile.className = "ach-card" + (isOpen ? " unlocked" : " locked");
       const titleTxt = isRu ? ach.title_ru : ach.title;
       const descTxt = isRu ? ach.desc_ru : ach.desc;
+      let progHtml = "";
+      if (!isOpen && typeof ach.progress === "function") {
+        const p = ach.progress(ctx) || { cur: 0, max: 1 };
+        const pct = p.max > 0 ? Math.min(100, Math.round((Math.min(p.cur, p.max) / p.max) * 100)) : 0;
+        progHtml =
+          "<div class='ach-prog'>" +
+          "<div class='ach-prog-track'><div class='ach-prog-fill' style='width:" + pct + "%'></div></div>" +
+          "<span class='ach-prog-txt'>" + Math.min(p.cur, p.max) + " / " + p.max + "</span>" +
+          "</div>";
+      }
       tile.innerHTML =
         "<span class='ach-medal'>" + (isOpen ? ach.icon : "🔒") + "</span>" +
         "<span class='ach-title'>" + titleTxt + "</span>" +
         "<span class='ach-desc'>" + descTxt + "</span>" +
+        progHtml +
         (isOpen ? "<span class='ach-listen'>🔊</span>" : "");
       tile.addEventListener("click", function () {
         if (!o.speak) return;
@@ -900,9 +910,9 @@
   }
 
   // -------------------------------------------------------------------
-  // UI 4: Animated Celebration Overlay Queue (Milestones + Achievements)
+  // UI 4: Non-blocking Toast Queue -> Curved Fly-to-Trophy / Star Pill
   // -------------------------------------------------------------------
-  let activeOverlayCleanup = null;
+  let activeToastCleanup = null;
 
   function showCelebrationQueue(events, opts) {
     if (!Array.isArray(events) || !events.length) return;
@@ -911,142 +921,137 @@
     const lang = o.lang || "en";
     const isRu = lang === "ru";
 
-    if (activeOverlayCleanup) {
-      activeOverlayCleanup();
-      activeOverlayCleanup = null;
+    if (activeToastCleanup) {
+      activeToastCleanup();
+      activeToastCleanup = null;
     }
 
+    const prefersReduced = !!(
+      global.matchMedia &&
+      global.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+
+    const layer = document.createElement("div");
+    layer.id = "reward-toast-layer";
+    layer.className = "reward-toast-layer";
+    layer.setAttribute("aria-live", "polite");
+
     let idx = 0;
-    const overlay = document.createElement("div");
-    overlay.id = "reward-overlay";
-    overlay.className = "reward-overlay";
-    overlay.setAttribute("role", "dialog");
-    overlay.setAttribute("aria-modal", "true");
+    let closed = false;
+    let holdTimer = null;
+    let flyTimer = null;
+
+    function clearTimers() {
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      if (flyTimer) { clearTimeout(flyTimer); flyTimer = null; }
+    }
 
     function closeAll() {
-      document.removeEventListener("keydown", onKey);
-      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-      activeOverlayCleanup = null;
+      if (closed) return;
+      closed = true;
+      clearTimers();
+      if (layer.parentNode) layer.parentNode.removeChild(layer);
+      activeToastCleanup = null;
       if (o.onDone) o.onDone();
     }
 
-    function advance() {
-      idx++;
+    function pulseTarget(targetEl) {
+      if (!targetEl) return;
+      targetEl.classList.remove("target-catch");
+      void targetEl.offsetWidth;
+      targetEl.classList.add("target-catch");
+      setTimeout(function () {
+        if (targetEl.classList) targetEl.classList.remove("target-catch");
+      }, 560);
+    }
+
+    function showCurrent() {
+      if (closed) return;
       if (idx >= events.length) {
         closeAll();
-      } else {
-        renderCurrent();
+        return;
       }
-    }
-
-    function onKey(ev) {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        closeAll();
-      } else if (ev.key === "Enter" || ev.key === " ") {
-        ev.preventDefault();
-        advance();
-      }
-    }
-
-    function renderCurrent() {
       const ev = events[idx];
       const isMs = ev.type === "milestone";
       const titleTxt = isRu ? ev.title_ru : ev.title;
-      const descTxt = isRu ? ev.desc_ru : ev.desc;
-      const speakTxt = isRu ? ev.speak_ru : ev.speak_en;
-      const badgeTxt = isMs
-        ? (isRu ? "НОВЫЙ РУБЕЖ!" : "MILESTONE REACHED!")
-        : (isRu ? "ДОСТИЖЕНИЕ ОТКРЫТО!" : "ACHIEVEMENT UNLOCKED!");
+      const descTxt = isMs && ev.bonus ? ("+" + ev.bonus + " ★") : (isRu ? ev.desc_ru : ev.desc);
+      const kickerTxt = isMs
+        ? (isRu ? "НОВЫЙ РУБЕЖ" : "MILESTONE")
+        : (isRu ? "ДОСТИЖЕНИЕ" : "ACHIEVEMENT");
 
-      overlay.innerHTML = "";
-      const card = document.createElement("div");
-      card.className = "reward-card " + (isMs ? "is-milestone" : "is-achievement");
-
-      const rays = document.createElement("div");
-      rays.className = "reward-rays";
-      rays.setAttribute("aria-hidden", "true");
-      card.appendChild(rays);
-
-      const kicker = document.createElement("div");
-      kicker.className = "reward-kicker";
-      kicker.textContent = badgeTxt;
-      card.appendChild(kicker);
-
-      const medalWrap = document.createElement("div");
-      medalWrap.className = "reward-medal-wrap";
-      const medal = document.createElement("div");
-      medal.className = "reward-medal";
-      medal.textContent = ev.icon || "🏆";
-      medalWrap.appendChild(medal);
-      card.appendChild(medalWrap);
-
-      const titleEl = document.createElement("h2");
-      titleEl.className = "reward-title";
-      titleEl.textContent = titleTxt;
-      card.appendChild(titleEl);
-
-      const descEl = document.createElement("p");
-      descEl.className = "reward-desc";
-      descEl.textContent = descTxt;
-      card.appendChild(descEl);
-
-      if (isMs && ev.bonus) {
-        const bonusEl = document.createElement("div");
-        bonusEl.className = "reward-bonus";
-        bonusEl.textContent = "+" + ev.bonus + " ⭐ BONUS";
-        card.appendChild(bonusEl);
-      }
-
-      const actions = document.createElement("div");
-      actions.className = "reward-actions";
-
-      const replayVoiceBtn = document.createElement("button");
-      replayVoiceBtn.type = "button";
-      replayVoiceBtn.className = "reward-voice-btn";
-      replayVoiceBtn.textContent = "🔊 " + (isRu ? "Послушать" : "Hear it");
-      replayVoiceBtn.addEventListener("click", function () {
-        if (o.speak) o.speak(speakTxt, { lang: isRu ? "ru" : "en", voice: "owl", el: replayVoiceBtn });
-      });
-
-      const okBtn = document.createElement("button");
-      okBtn.type = "button";
-      okBtn.className = "reward-ok-btn";
-      const hasMore = idx < events.length - 1;
-      okBtn.textContent = hasMore
-        ? (isRu ? "Дальше (" + (events.length - idx - 1) + ") →" : "Next (" + (events.length - idx - 1) + ") →")
-        : (isRu ? "Ура!" : "Awesome!");
-      okBtn.addEventListener("click", advance);
-
-      actions.appendChild(replayVoiceBtn);
-      actions.appendChild(okBtn);
-      card.appendChild(actions);
-
-      if (events.length > 1) {
-        const dots = document.createElement("div");
-        dots.className = "reward-count";
-        dots.textContent = (idx + 1) + " / " + events.length;
-        card.appendChild(dots);
-      }
-
-      overlay.appendChild(card);
+      layer.innerHTML = "";
+      const toast = document.createElement("button");
+      toast.type = "button";
+      toast.className = "reward-toast " + (isMs ? "is-milestone" : "is-achievement");
+      toast.innerHTML =
+        "<span class='rt-ico'>" + (ev.icon || "🏆") + "</span>" +
+        "<span class='rt-body'>" +
+        "<span class='rt-kicker'>" + kickerTxt + "</span>" +
+        "<span class='rt-title'>" + titleTxt + "</span>" +
+        "<span class='rt-desc'>" + descTxt + "</span>" +
+        "</span>";
+      layer.appendChild(toast);
 
       if (o.onCelebrate) o.onCelebrate(ev);
-      if (o.speak) o.speak(speakTxt, { lang: isRu ? "ru" : "en", voice: "owl", el: replayVoiceBtn });
+
+      let flying = false;
+      function launchFly() {
+        if (closed || flying) return;
+        flying = true;
+        clearTimers();
+
+        const targetSel = isMs ? ".star-pill" : ".ach-btn";
+        const targetEl = document.querySelector(targetSel);
+
+        function finishStep() {
+          if (closed) return;
+          pulseTarget(targetEl);
+          if (toast.parentNode) toast.parentNode.removeChild(toast);
+          idx++;
+          flyTimer = setTimeout(showCurrent, 120);
+        }
+
+        if (prefersReduced || !targetEl || typeof toast.animate !== "function") {
+          toast.style.transition = "opacity 0.25s ease, transform 0.25s ease";
+          toast.style.opacity = "0";
+          toast.style.transform = "translateY(-14px) scale(0.9)";
+          flyTimer = setTimeout(finishStep, 260);
+          return;
+        }
+
+        const fromRect = toast.getBoundingClientRect();
+        const toRect = targetEl.getBoundingClientRect();
+        const dx = (toRect.left + toRect.width / 2) - (fromRect.left + fromRect.width / 2);
+        const dy = (toRect.top + toRect.height / 2) - (fromRect.top + fromRect.height / 2);
+
+        const anim = toast.animate(
+          [
+            { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 },
+            { transform: "translate3d(" + (dx * 0.45).toFixed(1) + "px, " + (dy * 0.35 - 24).toFixed(1) + "px, 0) scale(0.68)", opacity: 0.92, offset: 0.5 },
+            { transform: "translate3d(" + dx.toFixed(1) + "px, " + dy.toFixed(1) + "px, 0) scale(0.18)", opacity: 0.12 },
+          ],
+          {
+            duration: 520,
+            easing: "cubic-bezier(.4, 0, .2, 1)",
+            fill: "forwards",
+          }
+        );
+        anim.onfinish = finishStep;
+        flyTimer = setTimeout(finishStep, 600);
+      }
+
+      toast.addEventListener("click", launchFly);
+      holdTimer = setTimeout(launchFly, 2300);
     }
 
-    overlay.addEventListener("click", function (cev) {
-      if (cev.target === overlay) closeAll();
-    });
-
-    activeOverlayCleanup = closeAll;
-    document.body.appendChild(overlay);
-    document.addEventListener("keydown", onKey);
-    renderCurrent();
+    activeToastCleanup = closeAll;
+    document.body.appendChild(layer);
+    showCurrent();
   }
 
   global.Rewards = {
     STORAGE_KEY: STORAGE_KEY,
+    ACH_VERSION: ACH_VERSION,
     MILESTONE_LADDER: MILESTONE_LADDER,
     ENDLESS_STEP: ENDLESS_STEP,
     ENDLESS_BONUS: ENDLESS_BONUS,

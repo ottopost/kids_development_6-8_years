@@ -169,18 +169,29 @@
       segCounts = mergeModuleCounts(ra.segmentCounts, rb.segmentCounts);
     }
 
+    const vA = Number(ra.achVersion) || 1;
+    const vB = Number(rb.achVersion) || 1;
+    const maxV = Math.max(vA, vB);
+    const achA = vA === maxV ? ra.unlockedAchievements : {};
+    const achB = vB === maxV ? rb.unlockedAchievements : {};
+    const unseenA = vA === maxV ? (Number(ra.unseenAchCount) || 0) : 0;
+    const unseenB = vB === maxV ? (Number(rb.unseenAchCount) || 0) : 0;
+
     const mergedRewards = Object.assign({}, rb, ra, {
+      achVersion: maxV,
       totalStars: Math.max(Number(ra.totalStars) || 0, Number(rb.totalStars) || 0),
       totalSolved: Math.max(Number(ra.totalSolved) || 0, Number(rb.totalSolved) || 0),
       maxTier: Math.max(Number(ra.maxTier) || 0, Number(rb.maxTier) || 0),
+      tier5Solved: Math.max(Number(ra.tier5Solved) || 0, Number(rb.tier5Solved) || 0),
       noResetStreak: Math.max(Number(ra.noResetStreak) || 0, Number(rb.noResetStreak) || 0),
       bestNoResetStreak: Math.max(Number(ra.bestNoResetStreak) || 0, Number(rb.bestNoResetStreak) || 0),
       clumsyFixes: Math.max(Number(ra.clumsyFixes) || 0, Number(rb.clumsyFixes) || 0),
       solvedSudoku9x9: !!(ra.solvedSudoku9x9 || rb.solvedSudoku9x9),
-      unseenAchCount: Math.max(Number(ra.unseenAchCount) || 0, Number(rb.unseenAchCount) || 0),
+      sudoku9x9Count: Math.max(Number(ra.sudoku9x9Count) || 0, Number(rb.sudoku9x9Count) || 0),
+      unseenAchCount: Math.max(unseenA, unseenB),
       dailyStars: mergeDailyStars(ra.dailyStars, rb.dailyStars),
       moduleCounts: mergeModuleCounts(ra.moduleCounts, rb.moduleCounts),
-      unlockedAchievements: mergeAchievements(ra.unlockedAchievements, rb.unlockedAchievements),
+      unlockedAchievements: mergeAchievements(achA, achB),
       claimedMilestones: Array.from(msSet).sort(function (x, y) { return x - y; }),
       segmentDate: segDate,
       segmentCounts: segCounts,

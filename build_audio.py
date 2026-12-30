@@ -159,9 +159,9 @@ def collect_reward_phrases() -> set[tuple[str, str]]:
     phrases: set[tuple[str, str]] = set()
 
     # Extract each achievement's title, desc, and speak_en
-    blocks = re.findall(r'\{\s*id:\s*"([^"]+)",(.*?)\n\s*check:', src, re.DOTALL)
-    if len(blocks) < 18:
-        raise RuntimeError(f"Expected >= 18 achievement blocks in {REWARDS_JS}, found {len(blocks)}")
+    blocks = re.findall(r'\{\s*id:\s*"([^"]+)",(.*?)\n\s*progress:', src, re.DOTALL)
+    if len(blocks) < 14:
+        raise RuntimeError(f"Expected >= 14 achievement blocks in {REWARDS_JS}, found {len(blocks)}")
 
     for _aid, body in blocks:
         m_title = re.search(r'title:\s*"([^"]+)"', body)
