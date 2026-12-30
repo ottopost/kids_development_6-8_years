@@ -45,7 +45,19 @@ python3 play_home.py
 
 By default, if `avahi-publish` is available on Linux, the launcher publishes `http://games.local:8080` on your home Wi-Fi (customize with `--mdns-name` or disable with `--no-mdns`).
 
-To drop the `:8080` port and open plain `http://games.local`, run on port 80 with `CAP_NET_BIND_SERVICE` (for example in a `systemd` unit with `AmbientCapabilities=CAP_NET_BIND_SERVICE` and `ExecStart=/usr/bin/python3 /path/to/play_home.py --port 80`).
+To drop the `:8080` port and enable trusted local HTTPS (`https://games.local` with automatic HTTP→HTTPS redirect):
+
+### Zero-Port Local HTTPS (`https://games.local`)
+
+```bash
+sudo python3 setup_https.py
+```
+
+This creates a local ECDSA Root CA + SAN certificate in `.tls/` (git-ignored), installs the CA into the Linux trust store and Firefox enterprise policy (`/etc/firefox/policies/policies.json`), and enables an auto-starting `systemd` service (`logic-lab.service`) with `CAP_NET_BIND_SERVICE` so ports `80` and `443` run as your regular user.
+
+- **Firefox (Linux):** restart Firefox once, then open `https://games.local` (no port needed; `http://games.local` redirects automatically).
+- **iPad / iPhone (one-time trust):** open `http://games.local/ca.crt` in Safari → allow download → **Settings → Profile Downloaded → Install** → **Settings → General → About → Certificate Trust Settings** → enable **Logic & Reading Lab Local CA**.
+- **Uninstall:** `sudo python3 setup_https.py --uninstall`
 
 ### Enable HD Local Neural Voices (EN + RU)
 
@@ -66,7 +78,7 @@ python3 build_levels.py
 Run syntax checks and the automated test suite:
 
 ```bash
-python3 -m py_compile build_levels.py build_reading_levels.py play_home.py tts_server.py setup_tts.py
+python3 -m py_compile build_levels.py build_reading_levels.py play_home.py tts_server.py setup_tts.py setup_https.py
 python3 -m unittest discover -s tests -v
 ```
 

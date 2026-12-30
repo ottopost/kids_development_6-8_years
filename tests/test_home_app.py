@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import functools
+import http.client
 import http.server
 import json
 import re
+import ssl
+import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 import urllib.request
@@ -20,6 +24,7 @@ if str(ROOT) not in sys.path:
 import build_levels  # noqa: E402
 import build_reading_levels  # noqa: E402
 import play_home  # noqa: E402
+import setup_https  # noqa: E402
 import tts_server  # noqa: E402
 
 
@@ -283,6 +288,139 @@ class TestHomeApp(unittest.TestCase):
         self.assertEqual(play_home.format_mdns_url("games.local", 80), "http://games.local")
         self.assertEqual(play_home.format_mdns_url("games.local.", 8080), "http://games.local:8080")
         self.assertEqual(play_home.format_mdns_url(" my-lab.local ", 8000), "http://my-lab.local:8000")
+        self.assertEqual(play_home.format_mdns_url("games.local", 443, https=True), "https://games.local")
+        self.assertEqual(play_home.format_mdns_url("games.local.", 8443, https=True), "https://games.local:8443")
+
+    def test_local_tls_cert_generation_and_https_redirect(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tls_dir = Path(tmp) / "tls"
+            ca_cert, server_cert, server_key = play_home.ensure_local_tls_certs(
+                tls_dir=tls_dir,
+                mdns_name="games.local",
+                lan_ips=["192.168.1.42"],
+            )
+            self.assertTrue(ca_cert.is_file())
+            self.assertTrue(server_cert.is_file())
+            self.assertTrue(server_key.is_file())
+
+            def _read_cert_text(path: Path) -> str:
+                proc = subprocess.run(
+                    ["openssl", "x509", "-in", str(path), "-noout", "-text"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                return proc.stdout
+
+            cert_txt = _read_cert_text(server_cert)
+            self.assertIn("DNS:games.local", cert_txt)
+            self.assertIn("IP Address:192.168.1.42", cert_txt)
+
+            first_bytes = server_cert.read_bytes()
+            play_home.ensure_local_tls_certs(
+                tls_dir=tls_dir,
+                mdns_name="games.local",
+                lan_ips=["192.168.1.42"],
+            )
+            self.assertEqual(server_cert.read_bytes(), first_bytes, "Unchanged SANs should reuse existing leaf cert")
+
+            play_home.ensure_local_tls_certs(
+                tls_dir=tls_dir,
+                mdns_name="games.local",
+                lan_ips=["192.168.1.99"],
+            )
+            cert_txt2 = _read_cert_text(server_cert)
+            self.assertIn("IP Address:192.168.1.99", cert_txt2)
+
+            class QuietHTTPSHandler(play_home.NoCacheHTTPRequestHandler):
+                tts_service = None
+                ca_cert_path = ca_cert
+
+                def log_message(self, format: str, *args) -> None:  # noqa: A002
+                    pass
+
+            ssl_ctx = play_home.create_ssl_context(server_cert, server_key)
+            https_handler = functools.partial(QuietHTTPSHandler, directory=str(HOME_APP))
+            https_srv = play_home.ThreadingHTTPSServer(("127.0.0.1", 0), https_handler, ssl_context=ssl_ctx)
+            https_port = https_srv.server_address[1]
+            https_thread = threading.Thread(target=https_srv.serve_forever, daemon=True)
+            https_thread.start()
+
+            redir_handler = play_home.make_http_redirect_handler(
+                https_port=https_port,
+                default_host="games.local",
+                ca_cert_path=ca_cert,
+            )
+            http_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), redir_handler)
+            http_port = http_srv.server_address[1]
+            http_thread = threading.Thread(target=http_srv.serve_forever, daemon=True)
+            http_thread.start()
+
+            try:
+                client_ctx = ssl.create_default_context(cafile=str(ca_cert))
+                for path in ("/", "/api/tts/status", "/ca.crt"):
+                    with urllib.request.urlopen(
+                        f"https://127.0.0.1:{https_port}{path}",
+                        context=client_ctx,
+                        timeout=5,
+                    ) as resp:
+                        self.assertEqual(resp.status, 200)
+                        body = resp.read()
+                        self.assertGreater(len(body), 50)
+                        if path == "/ca.crt":
+                            self.assertEqual(resp.headers.get("Content-Type"), "application/x-x509-ca-cert")
+
+                conn = http.client.HTTPConnection("127.0.0.1", http_port, timeout=5)
+                try:
+                    conn.request("GET", "/ca.crt")
+                    r_ca = conn.getresponse()
+                    self.assertEqual(r_ca.status, 200)
+                    self.assertEqual(r_ca.getheader("Content-Type"), "application/x-x509-ca-cert")
+                    self.assertGreater(len(r_ca.read()), 100)
+
+                    conn.request("GET", "/?test=1", headers={"Host": f"games.local:{http_port}"})
+                    r_redir = conn.getresponse()
+                    self.assertEqual(r_redir.status, 301)
+                    self.assertEqual(
+                        r_redir.getheader("Location"),
+                        f"https://games.local:{https_port}/?test=1",
+                    )
+                    r_redir.read()
+                finally:
+                    conn.close()
+            finally:
+                http_srv.shutdown()
+                http_srv.server_close()
+                http_thread.join(timeout=2)
+                https_srv.shutdown()
+                https_srv.server_close()
+                https_thread.join(timeout=2)
+
+    def test_setup_https_helpers(self) -> None:
+        ca = "/usr/local/share/ca-certificates/logic-lab-ca.crt"
+        existing = {
+            "policies": {
+                "DisableTelemetry": True,
+                "Certificates": {"Install": ["/etc/ssl/other.crt"]},
+            }
+        }
+        merged = setup_https.merge_firefox_policy(existing, ca)
+        self.assertTrue(merged["policies"]["DisableTelemetry"])
+        self.assertTrue(merged["policies"]["Certificates"]["ImportEnterpriseRoots"])
+        self.assertEqual(merged["policies"]["Certificates"]["Install"], ["/etc/ssl/other.crt", ca])
+
+        merged_again = setup_https.merge_firefox_policy(merged, ca)
+        self.assertEqual(merged_again["policies"]["Certificates"]["Install"].count(ca), 1)
+
+        cleaned = setup_https.remove_firefox_policy_entry(merged_again, ca)
+        assert cleaned is not None
+        self.assertEqual(cleaned["policies"]["Certificates"]["Install"], ["/etc/ssl/other.crt"])
+
+        unit = setup_https.render_systemd_unit(Path("/srv/lab"), "/usr/bin/python3", "alice", "games.local")
+        self.assertIn("User=alice", unit)
+        self.assertIn("AmbientCapabilities=CAP_NET_BIND_SERVICE", unit)
+        self.assertIn("play_home.py --https --port 443 --http-port 80 --mdns-name games.local", unit)
+        self.assertIn("avahi-daemon.service", unit)
 
     def test_local_http_serving_and_tts_status(self) -> None:
         class QuietNoCacheHandler(play_home.NoCacheHTTPRequestHandler):

@@ -20,3 +20,6 @@ home_app/*_single.html
 .tts_venv/
 .tts_models/
 .tts_cache/
+
+# Local HTTPS certificates & private keys
+.tls/
