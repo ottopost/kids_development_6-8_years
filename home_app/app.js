@@ -29,11 +29,249 @@
   function applyTheme(theme) {
     const next = theme === "light" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
+    const meta = document.getElementById("theme-color-meta");
+    if (meta) meta.setAttribute("content", next === "light" ? "#faf8f4" : "#13161f");
     try {
       localStorage.setItem(THEME_KEY, next);
     } catch (_) {}
   }
   applyTheme(getTheme());
+
+  // -------------------------------------------------------------------
+  // PWA controller (Service Worker, install prompt, offline voiceover)
+  // -------------------------------------------------------------------
+  const PWA = {
+    AUDIO_CACHE_NAME: "logic-lab-audio-v1",
+    deferredPrompt: null,
+    installed: false,
+    swReady: false,
+    audioTotal: 0,
+    audioCached: 0,
+    audioCaching: false,
+    installModalEl: null,
+    isStandalone: function () {
+      if (this.installed) return true;
+      try {
+        if (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) return true;
+      } catch (_) {}
+      return window.navigator && window.navigator.standalone === true;
+    },
+    isIOS: function () {
+      const nav = window.navigator || {};
+      const ua = String(nav.userAgent || "");
+      if (/iPad|iPhone|iPod/.test(ua)) return true;
+      return nav.platform === "MacIntel" && (nav.maxTouchPoints || 0) > 1;
+    },
+    getAudioUrls: function () {
+      const manifest = window.AUDIO_MANIFEST;
+      if (!manifest || typeof manifest !== "object") return [];
+      const seen = new Set();
+      Object.keys(manifest).forEach(function (k) {
+        const rel = manifest[k];
+        if (typeof rel === "string" && rel.length > 0) seen.add(rel);
+      });
+      return Array.from(seen);
+    },
+    canCacheAudio: function () {
+      return !!(
+        window.isSecureContext &&
+        "serviceWorker" in navigator &&
+        "caches" in window &&
+        this.audioTotal > 0
+      );
+    },
+    isAudioReady: function () {
+      return this.audioTotal > 0 && this.audioCached >= this.audioTotal;
+    },
+    refreshAudioStatus: function () {
+      if (!this.canCacheAudio()) return Promise.resolve();
+      const urls = this.getAudioUrls();
+      this.audioTotal = urls.length;
+      return window.caches.open(this.AUDIO_CACHE_NAME)
+        .then(function (cache) {
+          return cache.keys().then(function (keys) {
+            const cachedPaths = new Set();
+            keys.forEach(function (req) {
+              try {
+                cachedPaths.add(new URL(req.url).pathname);
+              } catch (_) {}
+            });
+            let count = 0;
+            urls.forEach(function (rel) {
+              try {
+                if (cachedPaths.has(new URL(rel, window.location.href).pathname)) count++;
+              } catch (_) {}
+            });
+            PWA.audioCached = count;
+            if (state.activePanel === "menu") render();
+          });
+        })
+        .catch(function () {});
+    },
+    init: function () {
+      this.audioTotal = this.getAudioUrls().length;
+
+      window.addEventListener("beforeinstallprompt", function (ev) {
+        ev.preventDefault();
+        PWA.deferredPrompt = ev;
+        if (state.activePanel === "menu") render();
+      });
+
+      window.addEventListener("appinstalled", function () {
+        PWA.deferredPrompt = null;
+        PWA.installed = true;
+        PWA.closeInstallGuide();
+        if (state.activePanel === "menu") render();
+      });
+
+      if (!window.isSecureContext || !("serviceWorker" in navigator)) return;
+
+      navigator.serviceWorker.addEventListener("message", function (ev) {
+        const data = ev.data;
+        if (!data || data.type !== "AUDIO_CACHE_PROGRESS") return;
+        PWA.audioCached = Number(data.cached) || 0;
+        PWA.audioTotal = Number(data.total) || PWA.audioTotal;
+        PWA.audioCaching = !data.done;
+        if (state.activePanel === "menu") render();
+      });
+
+      navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
+        .then(function () {
+          PWA.swReady = true;
+          return PWA.refreshAudioStatus();
+        })
+        .catch(function () {});
+    },
+    closeInstallGuide: function () {
+      document.removeEventListener("keydown", this._onGuideKey);
+      if (this.installModalEl && this.installModalEl.parentNode) {
+        this.installModalEl.parentNode.removeChild(this.installModalEl);
+      }
+      this.installModalEl = null;
+    },
+    _onGuideKey: function (ev) {
+      if (ev.key === "Escape") PWA.closeInstallGuide();
+    },
+    openInstallGuide: function () {
+      this.closeInstallGuide();
+      const ios = this.isIOS();
+      const backdrop = document.createElement("div");
+      backdrop.className = "auth-modal-backdrop";
+      backdrop.setAttribute("role", "dialog");
+      backdrop.setAttribute("aria-modal", "true");
+
+      const modal = document.createElement("div");
+      modal.className = "auth-modal pwa-install-modal";
+
+      const head = document.createElement("div");
+      head.className = "auth-modal-head";
+      const title = document.createElement("h2");
+      title.className = "auth-modal-title";
+      title.textContent = "Install Logic Lab";
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "auth-close-btn";
+      closeBtn.setAttribute("aria-label", "Close");
+      closeBtn.textContent = "✕";
+      closeBtn.addEventListener("click", function () { PWA.closeInstallGuide(); });
+      head.appendChild(title);
+      head.appendChild(closeBtn);
+
+      const hint = document.createElement("p");
+      hint.className = "auth-hint";
+      hint.textContent = ios
+        ? "Add Logic Lab to your Home Screen for full-screen, offline play — free forever."
+        : "Install Logic Lab from your browser menu for full-screen, offline play — free forever.";
+
+      const steps = document.createElement("div");
+      steps.className = "pwa-steps";
+      const list = ios
+        ? [
+            "Open this page in Safari on your iPhone or iPad.",
+            "Tap the Share button (square with an arrow pointing up).",
+            "Scroll down and tap Add to Home Screen, then tap Add.",
+          ]
+        : [
+            "Open your browser menu (⋮ or ⋯).",
+            "Choose Install app or Add to Home screen.",
+            "Launch Logic Lab straight from your home screen.",
+          ];
+      list.forEach(function (txt, idx) {
+        const row = document.createElement("div");
+        row.className = "pwa-step";
+        const num = document.createElement("span");
+        num.className = "pwa-step-num";
+        num.textContent = String(idx + 1);
+        const label = document.createElement("span");
+        label.textContent = txt;
+        row.appendChild(num);
+        row.appendChild(label);
+        steps.appendChild(row);
+      });
+
+      const okBtn = document.createElement("button");
+      okBtn.type = "button";
+      okBtn.className = "auth-submit-btn";
+      okBtn.textContent = "Got it";
+      okBtn.addEventListener("click", function () { PWA.closeInstallGuide(); });
+
+      modal.appendChild(head);
+      modal.appendChild(hint);
+      modal.appendChild(steps);
+      modal.appendChild(okBtn);
+      backdrop.appendChild(modal);
+      backdrop.addEventListener("click", function (ev) {
+        if (ev.target === backdrop) PWA.closeInstallGuide();
+      });
+
+      this.installModalEl = backdrop;
+      document.body.appendChild(backdrop);
+      document.addEventListener("keydown", this._onGuideKey);
+    },
+    promptInstall: function () {
+      const ev = this.deferredPrompt;
+      if (ev && typeof ev.prompt === "function") {
+        this.deferredPrompt = null;
+        try {
+          ev.prompt();
+          if (ev.userChoice && typeof ev.userChoice.then === "function") {
+            ev.userChoice
+              .then(function (choice) {
+                if (choice && choice.outcome === "accepted") PWA.installed = true;
+                render();
+              })
+              .catch(function () { render(); });
+          }
+        } catch (_) {
+          this.openInstallGuide();
+        }
+        return;
+      }
+      this.openInstallGuide();
+    },
+    cacheAllAudio: function () {
+      if (!this.canCacheAudio() || this.audioCaching) return;
+      const urls = this.getAudioUrls();
+      if (!urls.length) return;
+      this.audioTotal = urls.length;
+      this.audioCaching = true;
+      render();
+      navigator.serviceWorker.ready
+        .then(function (reg) {
+          const target = reg.active || navigator.serviceWorker.controller;
+          if (!target) {
+            PWA.audioCaching = false;
+            render();
+            return;
+          }
+          target.postMessage({ type: "CACHE_AUDIO", urls: urls });
+        })
+        .catch(function () {
+          PWA.audioCaching = false;
+          render();
+        });
+    },
+  };
 
   // -------------------------------------------------------------------
   // Warm Montessori tactile sound synthesizer (Web Audio API, offline)
@@ -4782,6 +5020,58 @@
       });
       pop.appendChild(logItem);
 
+      const showInstallItem = !PWA.isStandalone();
+      const showOfflineAudio = PWA.canCacheAudio();
+      if (showInstallItem || showOfflineAudio) {
+        const pwaDivider = document.createElement("div");
+        pwaDivider.className = "pop-divider";
+        pop.appendChild(pwaDivider);
+      }
+
+      if (showInstallItem) {
+        const installItem = document.createElement("button");
+        installItem.type = "button";
+        installItem.className = "pop-item";
+        installItem.setAttribute("role", "menuitem");
+        installItem.innerHTML =
+          "<span class='pop-item-lbl'>📲 Install App</span>" +
+          (PWA.deferredPrompt
+            ? "<span class='pop-toggle on'>Install</span>"
+            : "<span class='pop-arrow'>›</span>");
+        installItem.addEventListener("click", function () {
+          state.activePanel = null;
+          SoundFX.click();
+          render();
+          PWA.promptInstall();
+        });
+        pop.appendChild(installItem);
+      }
+
+      if (showOfflineAudio) {
+        const audioItem = document.createElement("button");
+        audioItem.type = "button";
+        audioItem.className = "pop-item";
+        audioItem.setAttribute("role", "menuitem");
+        const audioReady = PWA.isAudioReady();
+        audioItem.disabled = audioReady || PWA.audioCaching;
+        let audioBadgeHtml = "<span class='pop-toggle'>Save</span>";
+        if (audioReady) {
+          audioBadgeHtml = "<span class='pop-toggle ready'>Ready ✓</span>";
+        } else if (PWA.audioCaching) {
+          audioBadgeHtml = "<span class='pop-count'>" + PWA.audioCached + "/" + PWA.audioTotal + "</span>";
+        } else if (PWA.audioCached > 0) {
+          audioBadgeHtml = "<span class='pop-count'>" + PWA.audioCached + "/" + PWA.audioTotal + "</span>";
+        }
+        audioItem.innerHTML =
+          "<span class='pop-item-lbl'>📥 Offline Voiceover</span>" +
+          audioBadgeHtml;
+        audioItem.addEventListener("click", function () {
+          SoundFX.click();
+          PWA.cacheAllAudio();
+        });
+        pop.appendChild(audioItem);
+      }
+
       menuAnchor.appendChild(pop);
     }
 
@@ -5496,6 +5786,7 @@
 
   // Boot directly into an endless procedural Matchsticks puzzle, check audio & optional accounts
   VoiceBox.init();
+  PWA.init();
   if (LA && LA.init) {
     LA.init({
       getSnapshot: exportProgressSnapshot,

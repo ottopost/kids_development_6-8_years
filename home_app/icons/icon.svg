@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#222a40" />
+      <stop offset="100%" stop-color="#13161f" />
+    </linearGradient>
+    <linearGradient id="bodyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#748ffc" />
+      <stop offset="100%" stop-color="#4c6ef5" />
+    </linearGradient>
+    <linearGradient id="bellyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#dbe4ff" />
+      <stop offset="100%" stop-color="#b8c7ff" />
+    </linearGradient>
+    <radialGradient id="starGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fcc419" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#fcc419" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <!-- Rounded app icon card -->
+  <rect x="0" y="0" width="512" height="512" rx="112" ry="112" fill="url(#bgGrad)" />
+  <rect x="14" y="14" width="484" height="484" rx="100" ry="100" fill="none" stroke="#31394f" stroke-width="6" />
+
+  <!-- Subtle indigo ambient ring -->
+  <circle cx="256" cy="272" r="176" fill="#4c6ef5" opacity="0.10" />
+
+  <!-- Glowing golden star above right -->
+  <circle cx="372" cy="126" r="64" fill="url(#starGlow)" />
+  <path d="M372 74 L385 113 L424 126 L385 139 L372 178 L359 139 L320 126 L359 113 Z" fill="#fcc419" />
+  <circle cx="372" cy="126" r="9" fill="#fff9db" />
+
+  <!-- Small accent sparkle on upper left -->
+  <path d="M138 142 L144 160 L162 166 L144 172 L138 190 L132 172 L114 166 L132 160 Z" fill="#748ffc" opacity="0.7" />
+
+  <!-- Owl feet -->
+  <rect x="196" y="408" width="38" height="20" rx="10" fill="#fcc419" />
+  <rect x="278" y="408" width="38" height="20" rx="10" fill="#fcc419" />
+
+  <!-- Owl ear tufts -->
+  <path d="M168 182 L152 120 L216 156 Z" fill="#4c6ef5" />
+  <path d="M344 182 L360 120 L296 156 Z" fill="#4c6ef5" />
+  <path d="M174 178 L164 134 L206 158 Z" fill="#748ffc" />
+  <path d="M338 178 L348 134 L306 158 Z" fill="#748ffc" />
+
+  <!-- Owl wings -->
+  <ellipse cx="142" cy="314" rx="34" ry="74" transform="rotate(14 142 314)" fill="#3b5bdb" />
+  <ellipse cx="370" cy="314" rx="34" ry="74" transform="rotate(-14 370 314)" fill="#3b5bdb" />
+
+  <!-- Owl body -->
+  <rect x="148" y="152" width="216" height="266" rx="108" ry="108" fill="url(#bodyGrad)" />
+
+  <!-- Belly patch -->
+  <ellipse cx="256" cy="336" rx="74" ry="70" fill="url(#bellyGrad)" />
+  <!-- Calm geometric feather arcs -->
+  <path d="M222 320 Q239 334 256 320 Q273 334 290 320" fill="none" stroke="#748ffc" stroke-width="7" stroke-linecap="round" opacity="0.55" />
+  <path d="M234 352 Q256 368 278 352" fill="none" stroke="#748ffc" stroke-width="7" stroke-linecap="round" opacity="0.55" />
+
+  <!-- Brow mask / eye rings -->
+  <circle cx="212" cy="240" r="46" fill="#1b202e" opacity="0.22" />
+  <circle cx="300" cy="240" r="46" fill="#1b202e" opacity="0.22" />
+  <circle cx="212" cy="240" r="40" fill="#ffffff" />
+  <circle cx="300" cy="240" r="40" fill="#ffffff" />
+
+  <!-- Pupils & highlights -->
+  <circle cx="216" cy="242" r="20" fill="#13161f" />
+  <circle cx="296" cy="242" r="20" fill="#13161f" />
+  <circle cx="224" cy="233" r="7" fill="#ffffff" />
+  <circle cx="304" cy="233" r="7" fill="#ffffff" />
+  <circle cx="208" cy="249" r="3.5" fill="#dbe4ff" />
+  <circle cx="288" cy="249" r="3.5" fill="#dbe4ff" />
+
+  <!-- Golden beak -->
+  <path d="M256 260 L238 286 L256 298 L274 286 Z" fill="#fcc419" />
+  <path d="M256 260 L256 298 L274 286 Z" fill="#fab005" />
+</svg>

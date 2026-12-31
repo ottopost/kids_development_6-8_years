@@ -412,6 +412,12 @@ def build_single_file(out_path: Path = SINGLE_FILE) -> Path:
 class NoCacheHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
     """Serve home_app files with strict no-cache headers plus local `/api/tts` and `/ca.crt` routes."""
 
+    extensions_map = {
+        **http.server.SimpleHTTPRequestHandler.extensions_map,
+        ".webmanifest": "application/manifest+json",
+        ".svg": "image/svg+xml",
+    }
+
     tts_service: Any = None
     ca_cert_path: Path | None = None
     _is_api_audio: bool = False

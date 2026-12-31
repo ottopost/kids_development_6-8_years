@@ -2,29 +2,38 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Logic Lab" />
+  <meta name="theme-color" content="#13161f" id="theme-color-meta" />
   <meta name="color-scheme" content="dark light" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
   <title>Logic Lab (Ages 6–8)</title>
   <script>
     try {
-      document.documentElement.dataset.theme = localStorage.getItem("logic_lab_theme_v1") || "dark";
+      var t = localStorage.getItem("logic_lab_theme_v1") || "dark";
+      document.documentElement.dataset.theme = t;
+      var m = document.getElementById("theme-color-meta");
+      if (m) m.setAttribute("content", t === "light" ? "#faf8f4" : "#13161f");
     } catch (_) {
       document.documentElement.dataset.theme = "dark";
     }
   </script>
-  <link rel="stylesheet" href="style.css?v=18" />
+  <link rel="stylesheet" href="style.css?v=19" />
 </head>
 <body>
   <main class="shell" id="app"></main>
-  <script defer src="levels_data.js?v=18"></script>
-  <script defer src="audio_manifest.js?v=18"></script>
-  <script defer src="engine.js?v=18"></script>
-  <script defer src="generators.js?v=18"></script>
-  <script defer src="rewards.js?v=18"></script>
-  <script defer src="auth.js?v=18"></script>
-  <script defer src="examples.js?v=18"></script>
-  <script defer src="app.js?v=18"></script>
+  <script defer src="levels_data.js?v=19"></script>
+  <script defer src="audio_manifest.js?v=19"></script>
+  <script defer src="engine.js?v=19"></script>
+  <script defer src="generators.js?v=19"></script>
+  <script defer src="rewards.js?v=19"></script>
+  <script defer src="auth.js?v=19"></script>
+  <script defer src="examples.js?v=19"></script>
+  <script defer src="app.js?v=19"></script>
 </body>
 </html>

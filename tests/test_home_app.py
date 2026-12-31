@@ -103,6 +103,8 @@ class TestHomeApp(unittest.TestCase):
         required = [
             "index.html",
             "style.css",
+            "manifest.webmanifest",
+            "sw.js",
             "levels_data.js",
             "audio_manifest.js",
             "engine.js",
@@ -118,7 +120,7 @@ class TestHomeApp(unittest.TestCase):
         self.assertFalse((HOME_APP / "illustrations.js").exists(), "Reading illustrations should be removed")
         self.assertFalse((ROOT / "build_reading_levels.py").exists(), "Reading builder should be removed")
 
-        strict_no_cyrillic = {"index.html", "style.css", "audio_manifest.js", "engine.js", "generators.js", "auth.js", "examples.js"}
+        strict_no_cyrillic = {"index.html", "style.css", "manifest.webmanifest", "sw.js", "audio_manifest.js", "engine.js", "generators.js", "auth.js", "examples.js"}
         for name in required:
             p = HOME_APP / name
             self.assertTrue(p.is_file(), f"Missing {p}")
@@ -159,7 +161,7 @@ class TestHomeApp(unittest.TestCase):
         self.assertLess(html.index("examples.js"), html.index("app.js"))
 
     def test_js_syntax_balance(self) -> None:
-        for name in ("levels_data.js", "audio_manifest.js", "engine.js", "generators.js", "rewards.js", "auth.js", "examples.js", "app.js"):
+        for name in ("sw.js", "levels_data.js", "audio_manifest.js", "engine.js", "generators.js", "rewards.js", "auth.js", "examples.js", "app.js"):
             src = (HOME_APP / name).read_text(encoding="utf-8")
             ok, msg = _check_balanced_js(src)
             self.assertTrue(ok, f"{name}: {msg}")
@@ -845,6 +847,66 @@ class TestHomeApp(unittest.TestCase):
         self.assertIn("play_home.py --https --port 443 --http-port 80 --mdns-name games.local", unit)
         self.assertIn("avahi-daemon.service", unit)
 
+    def test_pwa_manifest_icons_and_service_worker(self) -> None:
+        import struct
+
+        manifest_path = HOME_APP / "manifest.webmanifest"
+        self.assertTrue(manifest_path.is_file())
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for key in ("name", "short_name", "start_url", "display", "theme_color", "background_color", "icons"):
+            self.assertIn(key, manifest, f"Missing {key} in manifest.webmanifest")
+        self.assertEqual(manifest["display"], "standalone")
+
+        icons = manifest["icons"]
+        sizes_seen = set()
+        has_maskable = False
+        for entry in icons:
+            icon_file = HOME_APP / entry["src"]
+            self.assertTrue(icon_file.is_file(), f"Missing icon file: {icon_file}")
+            raw = icon_file.read_bytes()
+            self.assertEqual(raw[:8], b"\x89PNG\r\n\x1a\n", f"Not a valid PNG: {icon_file}")
+            w, h = struct.unpack(">II", raw[16:24])
+            self.assertEqual(entry["sizes"], f"{w}x{h}", f"Size mismatch for {entry['src']}")
+            sizes_seen.add(entry["sizes"])
+            if "maskable" in entry.get("purpose", ""):
+                has_maskable = True
+        self.assertIn("192x192", sizes_seen)
+        self.assertIn("512x512", sizes_seen)
+        self.assertTrue(has_maskable, "Missing maskable icon in manifest.webmanifest")
+
+        apple_icon = HOME_APP / "icons" / "apple-touch-icon.png"
+        self.assertTrue(apple_icon.is_file())
+        apple_raw = apple_icon.read_bytes()
+        self.assertEqual(apple_raw[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(struct.unpack(">II", apple_raw[16:24]), (180, 180))
+
+        svg_icon = HOME_APP / "icons" / "icon.svg"
+        self.assertTrue(svg_icon.is_file())
+        svg_text = svg_icon.read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"[А-Яа-яЁё]+", svg_text), [])
+        svg_sanitized = svg_text.replace("http://www.w3.org/2000/svg", "")
+        self.assertEqual(re.findall(r"https?://[A-Za-z0-9._:-]+", svg_sanitized), [])
+
+        html = (HOME_APP / "index.html").read_text(encoding="utf-8")
+        for token in ("viewport-fit=cover", 'rel="manifest"', "manifest.webmanifest", "apple-touch-icon.png", 'name="theme-color"'):
+            self.assertIn(token, html, f"Missing {token} in index.html")
+
+        sw_src = (HOME_APP / "sw.js").read_text(encoding="utf-8")
+        m_ver = re.search(r'const\s+ASSET_VERSION\s*=\s*"(\d+)";', sw_src)
+        self.assertIsNotNone(m_ver, "ASSET_VERSION not found in sw.js")
+        sw_ver = m_ver.group(1)
+        html_vers = set(re.findall(r"\?v=(\d+)", html))
+        self.assertEqual(html_vers, {sw_ver}, f"index.html ?v={html_vers} does not match sw.js ASSET_VERSION={sw_ver}")
+
+        for token in ("/api/", "206", "Content-Range", "CACHE_AUDIO", "logic-lab-audio-v1"):
+            self.assertIn(token, sw_src, f"Missing {token} in sw.js")
+
+        app_src = (HOME_APP / "app.js").read_text(encoding="utf-8")
+        self.assertIn("sw.js", app_src)
+        style_src = (HOME_APP / "style.css").read_text(encoding="utf-8")
+        for token in ("safe-area-inset-top", "safe-area-inset-bottom"):
+            self.assertIn(token, style_src, f"Missing {token} in style.css")
+
     def test_local_http_serving_and_tts_status(self) -> None:
         class QuietNoCacheHandler(play_home.NoCacheHTTPRequestHandler):
             tts_service = None
@@ -860,20 +922,34 @@ class TestHomeApp(unittest.TestCase):
         try:
             for path in (
                 "/",
-                "/style.css?v=13",
-                "/levels_data.js?v=13",
-                "/audio_manifest.js?v=13",
-                "/engine.js?v=13",
-                "/generators.js?v=13",
-                "/rewards.js?v=13",
-                "/auth.js?v=13",
-                "/app.js?v=13",
+                "/style.css?v=19",
+                "/levels_data.js?v=19",
+                "/audio_manifest.js?v=19",
+                "/engine.js?v=19",
+                "/generators.js?v=19",
+                "/rewards.js?v=19",
+                "/auth.js?v=19",
+                "/app.js?v=19",
             ):
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
                     cc = resp.headers.get("Cache-Control", "")
                     self.assertIn("no-store", cc, f"Expected no-store on {path}, got {cc!r}")
                     self.assertGreater(len(resp.read()), 100)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/manifest.webmanifest", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertIn("application/manifest+json", resp.headers.get("Content-Type", ""))
+                self.assertEqual(json.loads(resp.read().decode("utf-8"))["display"], "standalone")
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/sw.js", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertIn("ASSET_VERSION", resp.read().decode("utf-8"))
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/icons/icon-192.png", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertIn("image/png", resp.headers.get("Content-Type", ""))
+                self.assertEqual(resp.read()[:8], b"\x89PNG\r\n\x1a\n")
 
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/tts/status", timeout=5) as resp:
                 self.assertEqual(resp.status, 200)
