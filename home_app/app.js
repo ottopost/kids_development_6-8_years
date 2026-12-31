@@ -268,6 +268,9 @@
   const VoiceBox = {
     status: { available: false, engines: { en: null, ru: null } },
     audio: null,
+    audioEl: null,
+    _utterance: null,
+    seq: 0,
     activeEl: null,
     checkDone: false,
     init: function () {
@@ -292,13 +295,17 @@
       return !!(this.status && this.status.engines && this.status.engines[l]);
     },
     stop: function () {
+      this.seq++;
       if (this.audio) {
+        this.audio.onended = null;
+        this.audio.onerror = null;
         try {
           this.audio.pause();
           this.audio.currentTime = 0;
         } catch (_) {}
         this.audio = null;
       }
+      this._utterance = null;
       if ("speechSynthesis" in window) {
         try { window.speechSynthesis.cancel(); } catch (_) {}
       }
@@ -307,29 +314,61 @@
         this.activeEl = null;
       }
     },
-    speakFallback: function (text, lang, elRef) {
-      if (!("speechSynthesis" in window) || !text) return;
+    speakFallback: function (text, lang, elRef, token, onDone) {
+      const activeToken = token !== undefined ? token : this.seq;
+      const done = function () {
+        if (VoiceBox.seq === activeToken && typeof onDone === "function") onDone();
+      };
+      if (!("speechSynthesis" in window) || !text) {
+        done();
+        return;
+      }
       try {
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(text);
         u.lang = lang === "ru" ? "ru-RU" : "en-US";
         u.rate = lang === "ru" ? 0.92 : 0.94;
+        this._utterance = u;
         if (elRef) {
           this.activeEl = elRef;
           elRef.classList.add("speaking");
-          u.onend = function () { elRef.classList.remove("speaking"); };
-          u.onerror = function () { elRef.classList.remove("speaking"); };
         }
+        const finish = function () {
+          if (VoiceBox._utterance === u) VoiceBox._utterance = null;
+          if (VoiceBox.seq !== activeToken) return;
+          if (elRef) elRef.classList.remove("speaking");
+          if (VoiceBox.activeEl === elRef) VoiceBox.activeEl = null;
+          done();
+        };
+        u.onend = finish;
+        u.onerror = finish;
         window.speechSynthesis.speak(u);
-      } catch (_) {}
+      } catch (_) {
+        if (VoiceBox.seq === activeToken) {
+          if (elRef) elRef.classList.remove("speaking");
+          if (VoiceBox.activeEl === elRef) VoiceBox.activeEl = null;
+          done();
+        }
+      }
     },
     speak: function (text, opts) {
-      if (!text) return;
       const o = opts || {};
+      const onEnd = typeof o.onEnd === "function" ? o.onEnd : null;
+      if (!text) {
+        if (onEnd) onEnd();
+        return;
+      }
       const lang = o.lang || "en";
       const voice = o.voice || "owl";
       const elRef = o.el || null;
       this.stop();
+      const token = this.seq;
+      let ended = false;
+      const notifyEnd = function () {
+        if (ended || VoiceBox.seq !== token) return;
+        ended = true;
+        if (onEnd) onEnd();
+      };
 
       const staticUrl = lang === "en" ? lookupStaticAudio(text, voice) : null;
       const localUrl = (!staticUrl && this.status && this.status.engines && this.status.engines[lang])
@@ -338,7 +377,7 @@
       const audioUrl = staticUrl || localUrl;
 
       if (audioUrl && typeof Audio !== "undefined") {
-        const audio = new Audio(audioUrl);
+        const audio = this.audioEl || (this.audioEl = new Audio());
         this.audio = audio;
         if (elRef) {
           this.activeEl = elRef;
@@ -349,24 +388,42 @@
           if (VoiceBox.activeEl === elRef) VoiceBox.activeEl = null;
           if (VoiceBox.audio === audio) VoiceBox.audio = null;
         };
-        audio.onended = clearActive;
-        audio.onerror = function () {
+        audio.onended = function () {
+          if (VoiceBox.seq !== token) return;
           clearActive();
-          VoiceBox.speakFallback(text, lang, elRef);
+          notifyEnd();
         };
-        audio.play().catch(function () {
+        audio.onerror = function () {
+          if (VoiceBox.seq !== token) return;
           clearActive();
-          VoiceBox.speakFallback(text, lang, elRef);
-        });
+          VoiceBox.speakFallback(text, lang, elRef, token, notifyEnd);
+        };
+        try {
+          if (audio.getAttribute("src") !== audioUrl || audio.error || audio.readyState === 0) {
+            audio.src = audioUrl;
+          } else {
+            audio.currentTime = 0;
+          }
+        } catch (_) {
+          audio.src = audioUrl;
+        }
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === "function") {
+          playPromise.catch(function () {
+            if (VoiceBox.seq !== token) return;
+            clearActive();
+            VoiceBox.speakFallback(text, lang, elRef, token, notifyEnd);
+          });
+        }
         return;
       }
 
-      this.speakFallback(text, lang, elRef);
+      this.speakFallback(text, lang, elRef, token, notifyEnd);
     },
   };
 
-  function speakText(text, lang, voice, elRef) {
-    VoiceBox.speak(text, { lang: lang || "en", voice: voice || "owl", el: elRef || null });
+  function speakText(text, lang, voice, elRef, onEnd) {
+    VoiceBox.speak(text, { lang: lang || "en", voice: voice || "owl", el: elRef || null, onEnd: onEnd || null });
   }
 
   // -------------------------------------------------------------------
@@ -5320,7 +5377,8 @@
         SoundFX.drawer();
         window.WorkedExamples.open(exKey, {
           soundEnabled: SoundFX.enabled,
-          speak: function (txt, elRef) { speakText(txt, "en", "owl", elRef); },
+          speak: function (txt, elRef, onEnd) { speakText(txt, "en", "owl", elRef, onEnd); },
+          stopSpeak: function () { VoiceBox.stop(); },
           onClose: function () { VoiceBox.stop(); render(); },
         });
       });

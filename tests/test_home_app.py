@@ -374,6 +374,239 @@ class TestHomeApp(unittest.TestCase):
         finally:
             tmp_path.unlink(missing_ok=True)
 
+    @unittest.skipUnless(shutil.which("gjs"), "gjs runtime not available")
+    def test_worked_examples_waits_for_speech_end(self) -> None:
+        ex_src = (HOME_APP / "examples.js").read_text(encoding="utf-8")
+        driver = r"""
+        const errors = [];
+        let now = 10000;
+        let nextTimerId = 1;
+        const timers = [];
+
+        globalThis.Date = Object.create(Date);
+        globalThis.Date.now = function () { return now; };
+        globalThis.setTimeout = function (fn, ms) {
+          const id = nextTimerId++;
+          timers.push({ id: id, at: now + (ms || 0), fn: fn, cancelled: false });
+          return id;
+        };
+        globalThis.clearTimeout = function (id) {
+          timers.forEach(function (t) { if (t.id === id) t.cancelled = true; });
+        };
+
+        function advanceBy(ms) {
+          const target = now + ms;
+          while (true) {
+            let earliest = null;
+            for (let i = 0; i < timers.length; i++) {
+              const t = timers[i];
+              if (!t.cancelled && t.at <= target) {
+                if (!earliest || t.at < earliest.at) earliest = t;
+              }
+            }
+            if (!earliest) break;
+            earliest.cancelled = true;
+            now = earliest.at;
+            earliest.fn();
+          }
+          now = target;
+        }
+
+        function makeEl(tag) {
+          let _innerHTML = "";
+          const el = {
+            tagName: tag,
+            className: "",
+            textContent: "",
+            disabled: false,
+            children: [],
+            parentNode: null,
+            attrs: {},
+            listeners: {},
+            get innerHTML() { return _innerHTML; },
+            set innerHTML(v) {
+              _innerHTML = String(v);
+              if (_innerHTML === "") {
+                el.children.forEach(function (c) { c.parentNode = null; });
+                el.children = [];
+              }
+            },
+            setAttribute: function (k, v) { el.attrs[k] = String(v); },
+            getAttribute: function (k) { return el.attrs[k] || null; },
+            appendChild: function (child) {
+              child.parentNode = el;
+              el.children.push(child);
+              return child;
+            },
+            removeChild: function (child) {
+              const idx = el.children.indexOf(child);
+              if (idx >= 0) el.children.splice(idx, 1);
+              child.parentNode = null;
+            },
+            addEventListener: function (ev, fn) {
+              if (!el.listeners[ev]) el.listeners[ev] = [];
+              el.listeners[ev].push(fn);
+            },
+            click: function () {
+              (el.listeners.click || []).forEach(function (fn) { fn({ target: el }); });
+            },
+            classList: {
+              add: function () {},
+              remove: function () {},
+            },
+          };
+          return el;
+        }
+
+        const body = makeEl("body");
+        globalThis.document = {
+          body: body,
+          createElement: makeEl,
+          createElementNS: function (_, tag) { return makeEl(tag); },
+        };
+        globalThis.window = globalThis;
+        globalThis.localStorage = { getItem: function () { return null; }, setItem: function () {} };
+
+        function findByClass(root, cls) {
+          if ((root.className || "").split(/\s+/).indexOf(cls) >= 0) return root;
+          for (let i = 0; i < (root.children || []).length; i++) {
+            const found = findByClass(root.children[i], cls);
+            if (found) return found;
+          }
+          return null;
+        }
+
+        function activeStep(backdrop) {
+          const dots = findByClass(backdrop, "ex-dots").children;
+          for (let i = 0; i < dots.length; i++) {
+            if ((dots[i].className || "").indexOf("active") >= 0) return i;
+          }
+          return -1;
+        }
+
+        function playButton(backdrop) {
+          return findByClass(backdrop, "ex-controls").children[1];
+        }
+
+        function speakButton(backdrop) {
+          return findByClass(backdrop, "ex-speak-btn");
+        }
+
+        """ + ex_src + r"""
+
+        const WE = globalThis.WorkedExamples;
+
+        // 1. Auto-play waits for onEnd rather than cutting off at 3200ms
+        const calls = [];
+        let stopCalls = 0;
+        WE.open("matchsticks", {
+          soundEnabled: true,
+          speak: function (txt, el, onEnd) { calls.push({ txt: txt, onEnd: onEnd }); },
+          stopSpeak: function () { stopCalls++; },
+        });
+        let backdrop = body.children[0];
+        if (activeStep(backdrop) !== 0) errors.push("expected initial step 0");
+        if (calls.length !== 1) errors.push("expected 1 speak call on open");
+
+        advanceBy(3200);
+        if (activeStep(backdrop) !== 0) errors.push("cut off at 3200ms before onEnd");
+        advanceBy(1800); // total 5000ms
+        if (activeStep(backdrop) !== 0) errors.push("cut off at 5000ms before onEnd");
+
+        // Trigger step 0 onEnd; should pause 750ms before advancing to step 1
+        calls[0].onEnd();
+        advanceBy(700);
+        if (activeStep(backdrop) !== 0) errors.push("advanced before 750ms post-speech pause");
+        advanceBy(50);
+        if (activeStep(backdrop) !== 1 || calls.length !== 2) errors.push("failed to advance to step 1 after pause");
+
+        // Step 1 -> wait 4100ms, finish, pause 750ms -> step 2
+        advanceBy(4100);
+        if (activeStep(backdrop) !== 1) errors.push("step 1 advanced before onEnd");
+        calls[1].onEnd();
+        advanceBy(750);
+        if (activeStep(backdrop) !== 2 || calls.length !== 3) errors.push("failed to advance to step 2");
+
+        // Step 2 finishes -> switches button to Replay
+        advanceBy(4200);
+        calls[2].onEnd();
+        if (playButton(backdrop).textContent !== "▶ Replay") {
+          errors.push("expected Replay button after last step, got " + playButton(backdrop).textContent);
+        }
+        WE.close();
+
+        // 2. Pausing cancels pending timers, calls stopSpeak, and ignores stale onEnd
+        const calls2 = [];
+        let stops2 = 0;
+        WE.open("symmetry", {
+          soundEnabled: true,
+          speak: function (txt, el, onEnd) { calls2.push({ txt: txt, onEnd: onEnd }); },
+          stopSpeak: function () { stops2++; },
+        });
+        backdrop = body.children[0];
+        advanceBy(1000);
+        playButton(backdrop).click();
+        if (stops2 !== 1) errors.push("pause did not call stopSpeak");
+        calls2[0].onEnd();
+        advanceBy(2000);
+        if (activeStep(backdrop) !== 0 || calls2.length !== 1) {
+          errors.push("stale onEnd or timer advanced while paused");
+        }
+        WE.close();
+
+        // 3. Clicking speak button during auto-play cancels pending advance and resumes after replay onEnd
+        const calls3 = [];
+        WE.open("robot", {
+          soundEnabled: true,
+          speak: function (txt, el, onEnd) { calls3.push({ txt: txt, onEnd: onEnd }); },
+          stopSpeak: function () {},
+        });
+        backdrop = body.children[0];
+        advanceBy(4000);
+        calls3[0].onEnd();
+        advanceBy(400); // mid-pause before advancing
+        speakButton(backdrop).click();
+        if (calls3.length !== 2) errors.push("speak button did not replay step 0");
+        advanceBy(500);
+        if (activeStep(backdrop) !== 0) errors.push("pending auto timer fired after manual replay");
+        advanceBy(3600);
+        calls3[1].onEnd();
+        advanceBy(750);
+        if (activeStep(backdrop) !== 1 || calls3.length !== 3) {
+          errors.push("auto-play did not resume after manual replay onEnd");
+        }
+        WE.close();
+
+        // 4. soundEnabled: false advances via silent timer without calling speak
+        let silentSpeakCalls = 0;
+        WE.open("sudoku", {
+          soundEnabled: false,
+          speak: function (txt, el, onEnd) { silentSpeakCalls++; },
+          stopSpeak: function () {},
+        });
+        backdrop = body.children[0];
+        if (silentSpeakCalls !== 0) errors.push("speak called when soundEnabled is false");
+        advanceBy(3799);
+        if (activeStep(backdrop) !== 0) errors.push("silent step advanced too early");
+        advanceBy(1);
+        if (activeStep(backdrop) !== 1 || silentSpeakCalls !== 0) {
+          errors.push("silent step did not advance at 3800ms");
+        }
+        WE.close();
+
+        print(JSON.stringify({ errors: errors }));
+        """
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tmp:
+            tmp.write(driver)
+            tmp_path = Path(tmp.name)
+        try:
+            proc = subprocess.run(["gjs", str(tmp_path)], capture_output=True, text=True, timeout=20, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            result = json.loads(proc.stdout.strip().splitlines()[-1])
+            self.assertEqual(result["errors"], [], "\n".join(result["errors"]))
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
     def test_worker_and_d1_schema_valid(self) -> None:
         schema_path = ROOT / "migrations" / "0001_init.sql"
         self.assertTrue(schema_path.is_file())

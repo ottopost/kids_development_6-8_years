@@ -695,13 +695,21 @@
     return "matchsticks";
   }
 
+  const POST_SPEECH_PAUSE_MS = 750;
+  const SILENT_STEP_MS = 3800;
+  const SPEECH_WATCHDOG_MS = 15000;
   let activeModal = null;
   let autoTimer = null;
+  let watchdogTimer = null;
 
   function stopAuto() {
     if (autoTimer) {
       clearTimeout(autoTimer);
       autoTimer = null;
+    }
+    if (watchdogTimer) {
+      clearTimeout(watchdogTimer);
+      watchdogTimer = null;
     }
   }
 
@@ -731,6 +739,7 @@
 
     let stepIdx = 0;
     let playing = true;
+    let runSeq = 0;
 
     const backdrop = document.createElement("div");
     backdrop.className = "ex-modal-backdrop";
@@ -771,7 +780,10 @@
     spkBtn.setAttribute("aria-label", "Replay voice explanation");
     spkBtn.textContent = "🗣️";
     spkBtn.addEventListener("click", function () {
-      if (o.speak) o.speak(ex.steps[stepIdx].speak, spkBtn);
+      if (typeof o.speak !== "function") return;
+      stopAuto();
+      const mySeq = ++runSeq;
+      triggerStepSpeech(mySeq, playing);
     });
     capRow.appendChild(capTxt);
     capRow.appendChild(spkBtn);
@@ -798,21 +810,57 @@
     ctrlRow.appendChild(nextBtn);
     modal.appendChild(ctrlRow);
 
-    function scheduleNext() {
+    function finishOrAdvance(expectedSeq, delayMs) {
       stopAuto();
-      if (!playing || !activeModal) return;
+      if (expectedSeq !== runSeq || !playing || !activeModal) return;
       if (stepIdx < ex.steps.length - 1) {
         autoTimer = setTimeout(function () {
+          if (expectedSeq !== runSeq || !playing || !activeModal) return;
           stepIdx++;
           renderStep(true);
-        }, 3200);
+        }, delayMs);
       } else {
         playing = false;
         playBtn.textContent = "▶ Replay";
       }
     }
 
+    function triggerStepSpeech(expectedSeq, autoContinue) {
+      const st = ex.steps[stepIdx];
+      const hasSpeak = typeof o.speak === "function";
+      const supportsOnEnd = hasSpeak && o.speak.length >= 3;
+      const startedAt = Date.now();
+      let settled = false;
+
+      const onSpeechDone = function () {
+        if (settled || expectedSeq !== runSeq || !activeModal) return;
+        settled = true;
+        if (watchdogTimer) {
+          clearTimeout(watchdogTimer);
+          watchdogTimer = null;
+        }
+        if (autoContinue && playing) {
+          const elapsed = Date.now() - startedAt;
+          finishOrAdvance(expectedSeq, elapsed < 300 ? SILENT_STEP_MS : POST_SPEECH_PAUSE_MS);
+        }
+      };
+
+      if (autoContinue && playing) {
+        if (supportsOnEnd) {
+          watchdogTimer = setTimeout(onSpeechDone, SPEECH_WATCHDOG_MS);
+          o.speak(st.speak, spkBtn, onSpeechDone);
+        } else {
+          if (hasSpeak) o.speak(st.speak, spkBtn);
+          finishOrAdvance(expectedSeq, SILENT_STEP_MS);
+        }
+      } else if (hasSpeak) {
+        o.speak(st.speak, spkBtn);
+      }
+    }
+
     function renderStep(speakNow) {
+      stopAuto();
+      const mySeq = ++runSeq;
       const st = ex.steps[stepIdx];
       stageWrap.innerHTML = "";
       const svg = newStage();
@@ -838,10 +886,13 @@
       playBtn.textContent = playing ? "⏸ Pause" : (stepIdx === ex.steps.length - 1 ? "▶ Replay" : "▶ Play");
       nextBtn.textContent = stepIdx === ex.steps.length - 1 ? "Got it! ✓" : "Next ▶";
 
-      if (speakNow && o.soundEnabled !== false && o.speak) {
-        o.speak(st.speak, spkBtn);
+      const shouldSpeak = !!(speakNow && o.soundEnabled !== false && typeof o.speak === "function");
+      if (shouldSpeak) {
+        triggerStepSpeech(mySeq, playing);
+      } else {
+        if (typeof o.stopSpeak === "function") o.stopSpeak();
+        if (playing) finishOrAdvance(mySeq, SILENT_STEP_MS);
       }
-      scheduleNext();
     }
 
     backBtn.addEventListener("click", function () {
@@ -855,8 +906,10 @@
     playBtn.addEventListener("click", function () {
       if (playing) {
         playing = false;
+        runSeq++;
         stopAuto();
-        playBtn.textContent = "▶ Play";
+        if (typeof o.stopSpeak === "function") o.stopSpeak();
+        playBtn.textContent = stepIdx === ex.steps.length - 1 ? "▶ Replay" : "▶ Play";
       } else {
         if (stepIdx === ex.steps.length - 1) stepIdx = 0;
         playing = true;
