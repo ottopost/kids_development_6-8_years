@@ -7,7 +7,7 @@
 (function (global) {
   "use strict";
 
-  const LOGIC_MODULES = ["matchsticks", "symmetry", "scales", "sudoku", "robot"];
+  const LOGIC_MODULES = ["matchsticks", "symmetry", "scales", "sudoku", "robot", "spatial"];
 
   const STAR_BASE = {
     1: 2,
@@ -1313,6 +1313,569 @@
   }
 
   // -------------------------------------------------------------------
+  // 6. SPATIAL GENERATOR (3-Mode Progression: Tangrams, Rotate, 3D)
+  // -------------------------------------------------------------------
+  const SPATIAL_COLORS = ["#4c6ef5", "#f59f00", "#20c997", "#f06595", "#845ef7", "#339af0", "#ff8787"];
+  const SPATIAL_SHAPES = {
+    domino: [[[0, 0], [1, 0]]],
+    tri: [
+      [[0, 0], [1, 0], [0, 1]],
+      [[0, 0], [1, 0], [2, 0]],
+    ],
+    tetro: [
+      [[0, 0], [1, 0], [0, 1], [1, 1]],
+      [[0, 0], [0, 1], [0, 2], [1, 2]],
+      [[0, 0], [1, 0], [2, 0], [1, 1]],
+      [[0, 0], [1, 0], [1, 1], [2, 1]],
+      [[0, 0], [1, 0], [2, 0], [3, 0]],
+    ],
+    pento: [
+      [[0, 0], [1, 0], [1, 1], [2, 1], [1, 2]],
+      [[0, 0], [0, 1], [0, 2], [1, 2], [2, 2]],
+      [[0, 0], [1, 0], [2, 0], [1, 1], [1, 2]],
+      [[0, 0], [1, 0], [1, 1], [2, 1], [2, 2]],
+      [[0, 0], [0, 1], [1, 1], [1, 2], [2, 2]],
+      [[0, 0], [1, 0], [0, 1], [1, 1], [0, 2]],
+    ],
+  };
+
+  const SPATIAL_CHIRAL = [
+    { minTier: 1, maxTier: 2, cells: [[0, 0], [0, 1], [0, 2], [1, 2]], anchor: [1, 2] },
+    { minTier: 1, maxTier: 2, cells: [[0, 0], [1, 0], [1, 1], [2, 1]], anchor: [0, 0] },
+    { minTier: 1, maxTier: 3, cells: [[0, 0], [1, 0], [0, 1], [1, 1], [0, 2]], anchor: [0, 2] },
+    { minTier: 2, maxTier: 4, cells: [[0, 0], [0, 1], [1, 1], [1, 2], [1, 3]], anchor: [0, 0] },
+    { minTier: 2, maxTier: 4, cells: [[0, 0], [1, 0], [1, 1], [2, 1], [1, 2]], anchor: [0, 0] },
+    { minTier: 3, maxTier: 5, cells: [[0, 0], [0, 1], [0, 2], [1, 2], [2, 2], [2, 1]], anchor: [2, 1] },
+    { minTier: 4, maxTier: 5, cells: [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 2]], anchor: [2, 2] },
+    { minTier: 4, maxTier: 5, cells: [[0, 0], [1, 0], [1, 1], [1, 2], [2, 2], [2, 3]], anchor: [0, 0] },
+    { minTier: 5, maxTier: 5, cells: [[0, 0], [0, 1], [1, 1], [2, 1], [2, 2], [3, 2]], anchor: [0, 0] },
+  ];
+
+  const VALID_CUBE_NETS = [
+    [[1, 0], [0, 1], [1, 1], [2, 1], [3, 1], [1, 2]],
+    [[0, 0], [0, 1], [1, 1], [2, 1], [3, 1], [0, 2]],
+    [[0, 0], [0, 1], [1, 1], [2, 1], [3, 1], [1, 2]],
+    [[0, 0], [0, 1], [1, 1], [2, 1], [3, 1], [2, 2]],
+    [[0, 0], [0, 1], [1, 1], [2, 1], [3, 1], [3, 2]],
+    [[1, 0], [0, 1], [1, 1], [2, 1], [3, 1], [2, 2]],
+    [[0, 0], [1, 0], [1, 1], [2, 1], [3, 1], [1, 2]],
+    [[0, 0], [1, 0], [1, 1], [2, 1], [3, 1], [2, 2]],
+    [[0, 0], [1, 0], [1, 1], [2, 1], [3, 1], [3, 2]],
+    [[0, 0], [1, 0], [1, 1], [2, 1], [2, 2], [3, 2]],
+    [[0, 0], [1, 0], [2, 0], [2, 1], [3, 1], [4, 1]],
+  ];
+
+  const INVALID_CUBE_NETS = [
+    [[0, 0], [1, 0], [2, 0], [3, 0], [1, 1], [2, 1]],
+    [[0, 0], [1, 0], [0, 1], [1, 1], [2, 1], [3, 1]],
+    [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [2, 1]],
+    [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1]],
+    [[0, 0], [1, 0], [2, 0], [1, 1], [2, 1], [2, 2]],
+    [[0, 0], [1, 0], [1, 1], [2, 1], [1, 2], [2, 2]],
+    [[0, 0], [0, 1], [1, 1], [2, 1], [1, 2], [2, 2]],
+    [[0, 0], [1, 0], [2, 0], [2, 1], [3, 1], [2, 2]],
+    [[1, 0], [0, 1], [1, 1], [2, 1], [0, 2], [2, 2]],
+  ];
+
+  function spConnected(cells) {
+    if (!cells.length) return false;
+    const set = new Set(cells.map(function (c) { return c[0] + "," + c[1]; }));
+    const seen = new Set();
+    const q = [cells[0]];
+    seen.add(cells[0][0] + "," + cells[0][1]);
+    while (q.length) {
+      const cur = q.shift();
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (let d = 0; d < dirs.length; d++) {
+        const k = (cur[0] + dirs[d][0]) + "," + (cur[1] + dirs[d][1]);
+        if (set.has(k) && !seen.has(k)) { seen.add(k); q.push([cur[0] + dirs[d][0], cur[1] + dirs[d][1]]); }
+      }
+    }
+    return seen.size === cells.length;
+  }
+
+  function spAdjToSet(cells, occSet) {
+    for (let i = 0; i < cells.length; i++) {
+      const x = cells[i][0];
+      const y = cells[i][1];
+      if (occSet.has((x + 1) + "," + y) || occSet.has((x - 1) + "," + y) || occSet.has(x + "," + (y + 1)) || occSet.has(x + "," + (y - 1))) return true;
+    }
+    return false;
+  }
+
+  function spRandomTransform(cells) {
+    const eng = E();
+    let out = cells.map(function (c) { return [c[0], c[1]]; });
+    if (Math.random() < 0.5) out = eng.mirrorCellsX(out);
+    return eng.rotateCellsCW(out, randInt(0, 3));
+  }
+
+  function genSpatialPolyomino(tier) {
+    const eng = E();
+    const isClumsy = tier >= 2 && Math.random() < (0.28 + tier * 0.04);
+    const spec = tier === 1
+      ? { count: 2, cols: 4, rows: 3, kinds: ["domino", "tri"] }
+      : tier === 2
+        ? { count: 3, cols: 4, rows: 4, kinds: ["tri", "tetro"] }
+        : tier === 3
+          ? { count: randInt(3, 4), cols: 5, rows: 4, kinds: ["tetro"] }
+          : tier === 4
+            ? { count: 4, cols: 5, rows: 5, kinds: ["tetro", "pento"] }
+            : { count: randInt(4, 5), cols: 6, rows: 5, kinds: ["tetro", "pento"] };
+
+    let pieces = [];
+    let targetCells = [];
+    let solPlacements = {};
+    for (let attempt = 0; attempt < 40; attempt++) {
+      pieces = [];
+      solPlacements = {};
+      const occSet = new Set();
+      const colors = shuffle(SPATIAL_COLORS);
+      let ok = true;
+      for (let idx = 0; idx < spec.count; idx++) {
+        const shape = eng.normalizeCells(pick(SPATIAL_SHAPES[pick(spec.kinds)]));
+        const pid = "p" + (idx + 1);
+        const candidates = [];
+        for (let rot = 0; rot < 4; rot++) {
+          const rCells = eng.rotateCellsCW(shape, rot);
+          const bb = eng.getBoundingBox(rCells);
+          for (let oy = 0; oy <= spec.rows - bb.h; oy++) {
+            for (let ox = 0; ox <= spec.cols - bb.w; ox++) {
+              const abs = rCells.map(function (c) { return [ox + c[0], oy + c[1]]; });
+              if (abs.some(function (c) { return occSet.has(eng.cellKey(c[0], c[1])); })) continue;
+              if (idx > 0 && !spAdjToSet(abs, occSet)) continue;
+              let adj = 0;
+              abs.forEach(function (c) {
+                if (occSet.has((c[0] + 1) + "," + c[1])) adj++;
+                if (occSet.has((c[0] - 1) + "," + c[1])) adj++;
+                if (occSet.has(c[0] + "," + (c[1] + 1))) adj++;
+                if (occSet.has(c[0] + "," + (c[1] - 1))) adj++;
+              });
+              candidates.push({ ox: ox, oy: oy, rot: rot, abs: abs, score: adj });
+            }
+          }
+        }
+        if (!candidates.length) { ok = false; break; }
+        candidates.sort(function (a, b) { return b.score - a.score; });
+        const chosen = pick(candidates.slice(0, Math.min(6, candidates.length)));
+        chosen.abs.forEach(function (c) { occSet.add(eng.cellKey(c[0], c[1])); });
+        pieces.push({ id: pid, label: String.fromCharCode(65 + idx), color: colors[idx % colors.length], base_cells: shape });
+        solPlacements[pid] = { x: chosen.ox, y: chosen.oy, rot: chosen.rot };
+      }
+      if (ok && pieces.length === spec.count) {
+        targetCells = Array.from(occSet).map(function (k) { return eng.parseCellKey(k); });
+        break;
+      }
+    }
+
+    const normTarget = eng.normalizeCells(targetCells);
+    let minX = Infinity;
+    let minY = Infinity;
+    targetCells.forEach(function (c) { if (c[0] < minX) minX = c[0]; if (c[1] < minY) minY = c[1]; });
+    const bbT = eng.getBoundingBox(normTarget);
+    const cols = Math.max(spec.cols, bbT.w);
+    const rows = Math.max(spec.rows, bbT.h);
+    const shiftX = Math.floor((cols - bbT.w) / 2) - minX;
+    const shiftY = Math.floor((rows - bbT.h) / 2) - minY;
+    const finalTarget = targetCells.map(function (c) { return [c[0] + shiftX, c[1] + shiftY]; });
+    const finalSol = {};
+    pieces.forEach(function (p) {
+      const s = solPlacements[p.id];
+      finalSol[p.id] = { x: s.x + shiftX, y: s.y + shiftY, rot: s.rot };
+    });
+
+    const initialTrayRots = {};
+    pieces.forEach(function (p, i) {
+      let r = (finalSol[p.id].rot + (i === 0 ? 1 : randInt(1, 3))) % 4;
+      initialTrayRots[p.id] = r;
+    });
+
+    const initialPlacements = {};
+    const clumsyIds = [];
+    if (isClumsy && pieces.length >= 2) {
+      const wrongSet = new Set(shuffle(pieces.map(function (_, i) { return i; })).slice(0, tier <= 2 ? 1 : Math.min(2, pieces.length - 1)));
+      pieces.forEach(function (p, i) {
+        const s = finalSol[p.id];
+        if (!wrongSet.has(i)) initialPlacements[p.id] = { x: s.x, y: s.y, rot: s.rot };
+        else {
+          clumsyIds.push(p.id);
+          const badRot = (s.rot + 1) % 4;
+          const rBB = eng.getBoundingBox(eng.rotateCellsCW(p.base_cells, badRot));
+          initialPlacements[p.id] = { x: Math.max(0, Math.min(cols - rBB.w, s.x)), y: Math.max(0, Math.min(rows - rBB.h, s.y)), rot: badRot };
+        }
+      });
+    }
+
+    const lvl = {
+      id: uid("sp_poly"),
+      procedural: true,
+      module: "spatial",
+      family: "spatial",
+      mode: "polyomino",
+      difficulty: tier,
+      bot_role: isClumsy ? "clumsy" : "calm",
+      short_title: "🎲",
+      cols: cols,
+      rows: rows,
+      target_cells: finalTarget,
+      pieces: pieces,
+      initial_placements: isClumsy ? initialPlacements : null,
+      initial_tray_rots: initialTrayRots,
+      clumsy_ids: clumsyIds,
+      title: isClumsy ? "Fix Bot's Tangram" : "Fit All " + pieces.length + " Blocks",
+      prompt_text: isClumsy
+        ? "Clumsy Bot jammed the blocks in sideways! Turn and slide them to fill the cutout cleanly."
+        : "Drag or tap the " + pieces.length + " blocks — and rotate them — to fill the glowing cutout with zero gaps!",
+      parent_why: "Mental rotation and shape composition (Yang et al., 2020: g = 0.96 early spatial; Hawes et al., 2022: g = 0.28 math transfer).",
+      parent_questions: [
+        "Which corner or long edge can only fit one shape?",
+        "If we turn this block once to the right, where does its bump point?",
+      ],
+      parent_tip: "Tap 👀 Example anytime for a quick visual demo without spoiling this puzzle!",
+      solution: { placements: finalSol },
+    };
+
+    if (eng.analyze(lvl, eng.createInitialData(lvl)).solved) {
+      lvl.initial_placements = null;
+      lvl.clumsy_ids = [];
+      lvl.bot_role = "calm";
+      lvl.title = "Fit All " + pieces.length + " Blocks";
+      lvl.prompt_text = "Drag or tap the " + pieces.length + " blocks — and rotate them — to fill the glowing cutout with zero gaps!";
+    }
+    return lvl;
+  }
+
+  function spMutateShape(cells, eng) {
+    const set = new Set(cells.map(function (c) { return eng.cellKey(c[0], c[1]); }));
+    const bb = eng.getBoundingBox(cells);
+    const frontier = [];
+    for (let i = 0; i < cells.length; i++) {
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (let d = 0; d < dirs.length; d++) {
+        const nx = cells[i][0] + dirs[d][0];
+        const ny = cells[i][1] + dirs[d][1];
+        if (nx >= -1 && nx <= bb.w && ny >= -1 && ny <= bb.h && !set.has(eng.cellKey(nx, ny))) frontier.push([nx, ny]);
+      }
+    }
+    if (!frontier.length) return null;
+    for (let idx = 0; idx < cells.length; idx++) {
+      const rem = cells.filter(function (_, j) { return j !== idx; });
+      if (spConnected(rem)) {
+        const cand = eng.normalizeCells(rem.concat([pick(frontier)]));
+        if (cand.length === cells.length) return cand;
+      }
+    }
+    return null;
+  }
+
+  function genSpatialRotation(tier) {
+    const eng = E();
+    const isClumsy = Math.random() < (0.30 + tier * 0.04);
+    const pool = SPATIAL_CHIRAL.filter(function (s) { return tier >= s.minTier && tier <= s.maxTier && eng.isChiral(s.cells); });
+    const template = pick(pool.length ? pool : SPATIAL_CHIRAL);
+    const baseRot = eng.rotatePointWithCellsCW(template.cells, template.anchor, randInt(0, 3));
+    const baseCells = baseRot.cells;
+    const useAnchor = tier <= 3;
+    const baseAnchor = useAnchor ? (baseRot.anchor || baseCells[0]) : null;
+    const times = tier === 1 ? 1 : (tier === 2 ? pick([1, 3]) : pick([1, 2, 3]));
+    const angleDeg = times * 90;
+    const numOptions = tier <= 2 ? 3 : 4;
+
+    const correctRot = eng.rotatePointWithCellsCW(baseCells, baseAnchor, times);
+    const usedKeys = new Set([eng.cellsKey(correctRot.cells)]);
+    const options = [{ id: "correct", cells: correctRot.cells, anchor: correctRot.anchor, is_correct: true, kind: "rotated" }];
+
+    const mirBase = eng.mirrorPointWithCellsX(baseCells, baseAnchor);
+    const mirRot = eng.rotatePointWithCellsCW(mirBase.cells, mirBase.anchor, times);
+    if (!usedKeys.has(eng.cellsKey(mirRot.cells))) {
+      usedKeys.add(eng.cellsKey(mirRot.cells));
+      options.push({ id: "mirror", cells: mirRot.cells, anchor: mirRot.anchor, is_correct: false, kind: "mirrored" });
+    }
+
+    const wrongTimes = shuffle([0, 1, 2, 3].filter(function (t) { return t !== times; }));
+    for (let i = 0; i < wrongTimes.length && options.length < numOptions; i++) {
+      const wr = eng.rotatePointWithCellsCW(baseCells, baseAnchor, wrongTimes[i]);
+      const wk = eng.cellsKey(wr.cells);
+      if (!usedKeys.has(wk)) {
+        usedKeys.add(wk);
+        options.push({ id: "rot_" + i, cells: wr.cells, anchor: wr.anchor, is_correct: false, kind: "wrong_angle" });
+      }
+    }
+
+    let guard = 0;
+    while (options.length < numOptions && guard < 30) {
+      guard++;
+      const mut = spMutateShape(baseCells, eng);
+      if (mut && !usedKeys.has(eng.cellsKey(mut))) {
+        usedKeys.add(eng.cellsKey(mut));
+        options.push({ id: "mut_" + guard, cells: mut, anchor: useAnchor ? mut[0] : null, is_correct: false, kind: "altered" });
+      }
+    }
+
+    const shuffled = shuffle(options).map(function (o, i) {
+      return { id: String.fromCharCode(65 + i), cells: o.cells, anchor: o.anchor, is_correct: o.is_correct, kind: o.kind, _orig: o.id };
+    });
+    const botObj = shuffled.find(function (o) { return o._orig === "mirror"; }) || shuffled.find(function (o) { return !o.is_correct; });
+    const cleanOptions = shuffled.map(function (o) {
+      return { id: o.id, cells: o.cells, anchor: o.anchor, is_correct: o.is_correct, kind: o.kind };
+    });
+    const phrase = angleDeg === 90 ? "a quarter-turn (90°)" : (angleDeg === 180 ? "a half-turn upside down (180°)" : "a 270° clockwise turn");
+
+    return {
+      id: uid("sp_rot"),
+      procedural: true,
+      module: "spatial",
+      family: "spatial",
+      mode: "rotation",
+      difficulty: tier,
+      bot_role: isClumsy ? "clumsy" : "calm",
+      short_title: "🎲",
+      base_cells: baseCells,
+      anchor_cell: baseAnchor,
+      angle_deg: angleDeg,
+      options: cleanOptions,
+      bot_wrong_id: isClumsy && botObj ? botObj.id : null,
+      title: isClumsy ? "Catch Bot's Mirror Trick!" : "Turn It " + angleDeg + "° Right",
+      prompt_text: isClumsy
+        ? "Clumsy Bot picked a flipped mirror instead of turning " + phrase + " clockwise! Find the true rotated match."
+        : "Spin the blue shape " + phrase + " clockwise. Which one matches without flipping it?",
+      parent_why: "Mental rotation vs. mirror reflection (Uttal et al., 2013: g = 0.47).",
+      parent_questions: [
+        "Notice which way the bumpy tip points before turning — where should it point after?",
+        "Why does Clumsy Bot's choice look flipped instead of turned?",
+      ],
+      parent_tip: "Tilting your head or gently turning the tablet proves the answer right after guessing!",
+      solution: { picked_id: cleanOptions.find(function (o) { return o.is_correct; }).id },
+    };
+  }
+
+  function spBuildHeightmap(gridSize, maxH, minCubes, maxCubes, needHidden) {
+    const eng = E();
+    let best = null;
+    for (let attempt = 0; attempt < 180; attempt++) {
+      const h = [];
+      for (let x = 0; x < gridSize; x++) { h[x] = []; for (let y = 0; y < gridSize; y++) h[x][y] = 0; }
+      if (attempt < 120 || Math.random() < 0.7) {
+        for (let x = 0; x < gridSize; x++) {
+          for (let y = 0; y < gridSize; y++) {
+            let hi = maxH;
+            if (x > 0) hi = Math.min(hi, h[x - 1][y]);
+            if (y > 0) hi = Math.min(hi, h[x][y - 1]);
+            h[x][y] = (x === 0 && y === 0) ? Math.max(1, randInt(Math.min(2, maxH), maxH)) : randInt(0, hi);
+          }
+        }
+      } else {
+        const allCols = [];
+        for (let x = 0; x < gridSize; x++) for (let y = 0; y < gridSize; y++) allCols.push([x, y]);
+        shuffle(allCols).slice(0, Math.max(2, randInt(Math.ceil(gridSize * gridSize * 0.5), gridSize * gridSize))).forEach(function (c) {
+          h[c[0]][c[1]] = randInt(1, maxH);
+        });
+      }
+      const cubes = [];
+      for (let x = 0; x < gridSize; x++) for (let y = 0; y < gridSize; y++) for (let z = 0; z < h[x][y]; z++) cubes.push([x, y, z]);
+      if (cubes.length < minCubes || cubes.length > maxCubes) continue;
+      if (!eng.isUnambiguousCubeTower(cubes, gridSize)) continue;
+      const vis = eng.countVisibleVsHidden(cubes);
+      if (!needHidden || vis.hiddenCount >= 1) return { cubes: cubes, vis: vis };
+      if (!best || vis.hiddenCount > best.vis.hiddenCount) best = { cubes: cubes, vis: vis };
+    }
+    const fb = gridSize === 2
+      ? [[0, 0, 0], [0, 0, 1], [1, 0, 0], [0, 1, 0], [1, 1, 0]]
+      : [[0, 0, 0], [0, 0, 1], [1, 0, 0], [0, 1, 0], [0, 2, 0], [1, 1, 0]];
+    return best || { cubes: fb, vis: eng.countVisibleVsHidden(fb) };
+  }
+
+  function genSpatialCubes(tier) {
+    const eng = E();
+    const isClumsy = Math.random() < (0.30 + tier * 0.04);
+    const subkind = tier <= 2 ? "count" : (tier === 3 ? (Math.random() < 0.35 ? "count" : "blueprint") : "blueprint");
+
+    if (subkind === "count") {
+      const gs = tier === 1 ? 2 : 3;
+      const maxH = tier === 1 ? 2 : 3;
+      const built = spBuildHeightmap(gs, maxH, tier === 1 ? 4 : 6, tier === 1 ? 7 : (tier === 2 ? 12 : 16), tier >= 2);
+      const total = built.cubes.length;
+      const canClumsy = isClumsy && built.vis.hiddenCount >= 1;
+      const lo = Math.max(2, total - 3);
+      const hi = Math.max(lo + 5, total + 3);
+      const choices = [];
+      for (let n = lo; n <= hi; n++) choices.push(n);
+      return {
+        id: uid("sp_cube_cnt"),
+        procedural: true,
+        module: "spatial",
+        family: "spatial",
+        mode: "cubes",
+        subkind: "count",
+        difficulty: tier,
+        bot_role: canClumsy ? "clumsy" : "calm",
+        short_title: "🎲",
+        grid_size: gs,
+        cubes: built.cubes,
+        hidden_count: built.vis.hiddenCount,
+        bot_guess: canClumsy ? built.vis.visibleCount : null,
+        choices: choices,
+        title: canClumsy ? "Don't Forget Hidden Blocks!" : "Count Every 3D Block",
+        prompt_text: canClumsy
+          ? "Clumsy Bot forgot the hidden support blocks underneath! How many blocks are really in this tower?"
+          : "Count all the blocks in the tower — remember the hidden support blocks underneath!",
+        parent_why: "Every hidden block in this tower is load-bearing and unambiguous (Yang et al., 2020: g = 0.96).",
+        parent_questions: [
+          "How tall is each stack? Could a block float with nothing under it?",
+          "What if you count layer by layer from the bottom up?",
+        ],
+        parent_tip: "After solving, tap the Floor buttons to slice the 3D tower layer by layer!",
+        solution: { guess: total },
+      };
+    }
+
+    const view = tier === 3 ? "top" : pick(["top", "front", "side"]);
+    let chosenCubes = null;
+    let proj = null;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const built = spBuildHeightmap(3, tier === 3 ? 2 : 3, 5, tier >= 5 ? 16 : 12, false);
+      const p = eng.projectCubes(built.cubes, view, 3);
+      if (p.cells.length >= 3 && p.cells.length < p.cols * p.rows - 1) { chosenCubes = built.cubes; proj = p; break; }
+    }
+    if (!chosenCubes) {
+      chosenCubes = [[0, 0, 0], [0, 0, 1], [1, 0, 0], [0, 1, 0], [0, 2, 0], [1, 1, 0]];
+      proj = eng.projectCubes(chosenCubes, view, 3);
+    }
+    const vLabel = view === "top" ? "Top" : (view === "front" ? "Front" : "Side");
+    return {
+      id: uid("sp_cube_bp"),
+      procedural: true,
+      module: "spatial",
+      family: "spatial",
+      mode: "cubes",
+      subkind: "blueprint",
+      difficulty: tier,
+      bot_role: "calm",
+      short_title: "🎲",
+      grid_size: 3,
+      cubes: chosenCubes,
+      view: view,
+      view_label: vLabel,
+      proj_cols: proj.cols,
+      proj_rows: proj.rows,
+      title: vLabel + " Shadow Map",
+      prompt_text: view === "top"
+        ? "Imagine looking straight down from a helicopter! Paint every square that has at least one block."
+        : "Look straight from the " + vLabel.toUpperCase() + " arrow! Paint the flat silhouette shadow you would see.",
+      parent_why: "Orthographic 3D-to-2D projection builds blueprint reading and spatial geometry.",
+      parent_questions: [
+        "If two stacks line up behind each other, do you see the tallest one?",
+        "Which empty gap stays clear from the " + vLabel + " view?",
+      ],
+      parent_tip: "Think of shining a flashlight from the " + vLabel + " side and tracing the shadow!",
+      solution: { user_grid: proj.cells },
+    };
+  }
+
+  function genSpatialNets(tier) {
+    const eng = E();
+    const isClumsy = Math.random() < 0.35;
+    if (tier >= 5 && !isClumsy) {
+      const baseNet = spRandomTransform(pick(VALID_CUBE_NETS));
+      const folded = eng.simulateCubeNet(baseNet);
+      const starCell = pick(baseNet);
+      const starFace = folded.faceMap[eng.cellKey(starCell[0], starCell[1])];
+      const oppTarget = [-starFace.normal[0], -starFace.normal[1], -starFace.normal[2]].join(",");
+      let oppKey = null;
+      Object.keys(folded.faceMap).forEach(function (k) {
+        const n = folded.faceMap[k].normal;
+        if (n[0] + "," + n[1] + "," + n[2] === oppTarget) oppKey = k;
+      });
+      return {
+        id: uid("sp_net_opp"),
+        procedural: true,
+        module: "spatial",
+        family: "spatial",
+        mode: "nets",
+        subkind: "opposite_face",
+        difficulty: tier,
+        bot_role: "calm",
+        short_title: "🎲",
+        cells: baseNet,
+        star_cell: starCell,
+        title: "Find the Opposite Face",
+        prompt_text: "Fold this paper pattern into a cube in your mind! Tap the square opposite the star.",
+        parent_why: "Mental paper-folding trains dynamic 3D surface transformations (Uttal et al., 2013: g = 0.47).",
+        parent_questions: [
+          "Keep one square flat as the Bottom — which flaps fold straight up?",
+          "Which square lands two flips away from the star?",
+        ],
+        parent_tip: "Opposite faces on a cube never share an edge or corner!",
+        solution: { picked_cell: oppKey },
+      };
+    }
+
+    const validPool = shuffle(VALID_CUBE_NETS);
+    const invalidPool = shuffle(INVALID_CUBE_NETS);
+    if (isClumsy) {
+      const opts = [{ id: "bad", cells: spRandomTransform(invalidPool[0]), is_correct: true, folds_ok: false }];
+      for (let i = 0; i < 3; i++) opts.push({ id: "ok_" + i, cells: spRandomTransform(validPool[i]), is_correct: false, folds_ok: true });
+      const cleanOpts = shuffle(opts).map(function (o, i) { return { id: String.fromCharCode(65 + i), cells: o.cells, is_correct: o.is_correct, folds_ok: o.folds_ok }; });
+      return {
+        id: uid("sp_net_brk"),
+        procedural: true,
+        module: "spatial",
+        family: "spatial",
+        mode: "nets",
+        subkind: "pick_broken",
+        difficulty: tier,
+        bot_role: "clumsy",
+        short_title: "🎲",
+        options: cleanOpts,
+        title: "Find Bot's Broken Box!",
+        prompt_text: "Clumsy Bot claims all of these fold into a cube, but one overlaps and leaves a hole! Tap the broken one.",
+        parent_why: "Spotting counterexamples in 3D folding strengthens mental simulation.",
+        parent_questions: ["Do two flaps land on the same side of the strip?"],
+        parent_tip: "Try tracing Front, Right, Back, Left around the middle strip!",
+        solution: { picked_id: cleanOpts.find(function (o) { return o.is_correct; }).id },
+      };
+    }
+
+    const opts = [{ id: "ok", cells: spRandomTransform(validPool[0]), is_correct: true, folds_ok: true }];
+    for (let i = 0; i < 3; i++) opts.push({ id: "bad_" + i, cells: spRandomTransform(invalidPool[i]), is_correct: false, folds_ok: false });
+    const cleanOpts = shuffle(opts).map(function (o, i) { return { id: String.fromCharCode(65 + i), cells: o.cells, is_correct: o.is_correct, folds_ok: o.folds_ok }; });
+    return {
+      id: uid("sp_net_val"),
+      procedural: true,
+      module: "spatial",
+      family: "spatial",
+      mode: "nets",
+      subkind: "pick_valid",
+      difficulty: tier,
+      bot_role: "calm",
+      short_title: "🎲",
+      options: cleanOpts,
+      title: "Which One Folds Into a Cube?",
+      prompt_text: "Only one of these six-square cutouts folds cleanly into a closed cube! Tap it.",
+      parent_why: "Mental paper-folding develops 3D spatial visualization (Yang et al., 2020: g = 0.96).",
+      parent_questions: ["Pick a middle square as the floor — where do the 4 walls fold up?"],
+      parent_tip: "Cutting out the winning shape on paper makes it click forever!",
+      solution: { picked_id: cleanOpts.find(function (o) { return o.is_correct; }).id },
+    };
+  }
+
+  function generateSpatial(opts) {
+    const o = opts || {};
+    const tier = Math.max(1, Math.min(5, Number(o.tier) || 1));
+    let mode = o.mode || "auto";
+    if (mode === "auto") {
+      mode = pick(["polyomino", "rotation", "3d"]);
+    }
+    if (mode === "polyomino") return genSpatialPolyomino(tier);
+    if (mode === "rotation") return genSpatialRotation(tier);
+    // 3D progressive track: 1-2* Counting, 3* Top Shadow/Count, 4* Front/Side/Nets, 5* Nets/Front/Side
+    if (tier <= 2) return genSpatialCubes(tier);
+    if (tier === 3) return genSpatialCubes(tier);
+    if (tier === 4) return Math.random() < 0.5 ? genSpatialCubes(tier) : genSpatialNets(tier);
+    return Math.random() < 0.65 ? genSpatialNets(tier) : genSpatialCubes(tier);
+  }
+
+  // -------------------------------------------------------------------
   // PUBLIC ROUTER
   // -------------------------------------------------------------------
   function isProceduralModule(modId) {
@@ -1325,17 +1888,21 @@
     if (moduleId === "scales") return generateScales(opts);
     if (moduleId === "robot") return generateRobot(opts);
     if (moduleId === "matchsticks") return generateMatchsticks(opts);
+    if (moduleId === "spatial") return generateSpatial(opts);
     return null;
   }
 
   global.PuzzleGen = {
     LOGIC_MODULES: LOGIC_MODULES,
+    VALID_CUBE_NETS: VALID_CUBE_NETS,
+    INVALID_CUBE_NETS: INVALID_CUBE_NETS,
     isProceduralModule: isProceduralModule,
     generate: generate,
     generateMatchsticks: generateMatchsticks,
     generateSymmetry: generateSymmetry,
     generateScales: generateScales,
     generateRobot: generateRobot,
+    generateSpatial: generateSpatial,
     generateSudoku: function (opts) { return E().generateSudoku(opts); },
   };
 })(window);

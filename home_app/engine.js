@@ -20,6 +20,7 @@
     { id: "scales", icon: "⚖️", title: "Scales" },
     { id: "sudoku", icon: "🧩", title: "Sudoku" },
     { id: "robot", icon: "🤖", title: "Lightbot" },
+    { id: "spatial", icon: "🧱", title: "Spatial" },
   ];
 
   function makeFullGridEdges(cols, rows, allowDiag) {
@@ -325,6 +326,7 @@
     }
     if (level.family === "sudoku") return { grid: clone(level.given) };
     if (level.family === "robot") return { program: level.initial_program.slice() };
+    if (level.family === "spatial") return createSpatialInitialData(level);
     return {};
   }
 
@@ -1214,12 +1216,486 @@
     };
   }
 
+  // -------------------------------------------------------------------
+  // Spatial Geometry & 3D Verification Helpers (Tangrams, Rotate, 3D)
+  // -------------------------------------------------------------------
+  const NORMAL_LABELS = {
+    "0,0,-1": "Bottom",
+    "0,0,1": "Top",
+    "0,1,0": "Front",
+    "0,-1,0": "Back",
+    "1,0,0": "Right",
+    "-1,0,0": "Left",
+  };
+
+  function cellKey(x, y) {
+    return x + "," + y;
+  }
+
+  function parseCellKey(k) {
+    const parts = String(k).split(",");
+    return [Number(parts[0]), Number(parts[1])];
+  }
+
+  function normalizeCells(cells) {
+    if (!cells || !cells.length) return [];
+    let minX = Infinity;
+    let minY = Infinity;
+    for (let i = 0; i < cells.length; i++) {
+      if (cells[i][0] < minX) minX = cells[i][0];
+      if (cells[i][1] < minY) minY = cells[i][1];
+    }
+    return cells
+      .map(function (c) { return [c[0] - minX, c[1] - minY]; })
+      .sort(function (a, b) { return a[1] - b[1] || a[0] - b[0]; });
+  }
+
+  function rotateCellsCW(cells, times) {
+    let cur = cells.map(function (c) { return [c[0], c[1]]; });
+    const t = ((times || 0) % 4 + 4) % 4;
+    for (let k = 0; k < t; k++) {
+      cur = cur.map(function (c) { return [-c[1], c[0]]; });
+    }
+    return normalizeCells(cur);
+  }
+
+  function rotatePointWithCellsCW(cells, pt, times) {
+    const t = ((times || 0) % 4 + 4) % 4;
+    let cur = cells.map(function (c) { return [c[0], c[1]]; });
+    let p = pt ? [pt[0], pt[1]] : null;
+    for (let k = 0; k < t; k++) {
+      cur = cur.map(function (c) { return [-c[1], c[0]]; });
+      if (p) p = [-p[1], p[0]];
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    for (let i = 0; i < cur.length; i++) {
+      if (cur[i][0] < minX) minX = cur[i][0];
+      if (cur[i][1] < minY) minY = cur[i][1];
+    }
+    return {
+      cells: cur
+        .map(function (c) { return [c[0] - minX, c[1] - minY]; })
+        .sort(function (a, b) { return a[1] - b[1] || a[0] - b[0]; }),
+      anchor: p ? [p[0] - minX, p[1] - minY] : null,
+    };
+  }
+
+  function mirrorCellsX(cells) {
+    return normalizeCells(cells.map(function (c) { return [-c[0], c[1]]; }));
+  }
+
+  function mirrorPointWithCellsX(cells, pt) {
+    const flipped = cells.map(function (c) { return [-c[0], c[1]]; });
+    const p = pt ? [-pt[0], pt[1]] : null;
+    let minX = Infinity;
+    let minY = Infinity;
+    for (let i = 0; i < flipped.length; i++) {
+      if (flipped[i][0] < minX) minX = flipped[i][0];
+      if (flipped[i][1] < minY) minY = flipped[i][1];
+    }
+    return {
+      cells: flipped
+        .map(function (c) { return [c[0] - minX, c[1] - minY]; })
+        .sort(function (a, b) { return a[1] - b[1] || a[0] - b[0]; }),
+      anchor: p ? [p[0] - minX, p[1] - minY] : null,
+    };
+  }
+
+  function cellsKey(cells) {
+    return normalizeCells(cells).map(function (c) { return c[0] + "," + c[1]; }).join("|");
+  }
+
+  function isChiral(cells) {
+    const rotKeys = new Set();
+    for (let r = 0; r < 4; r++) rotKeys.add(cellsKey(rotateCellsCW(cells, r)));
+    return !rotKeys.has(cellsKey(mirrorCellsX(cells)));
+  }
+
+  function getBoundingBox(cells) {
+    let maxX = 0;
+    let maxY = 0;
+    for (let i = 0; i < cells.length; i++) {
+      if (cells[i][0] > maxX) maxX = cells[i][0];
+      if (cells[i][1] > maxY) maxY = cells[i][1];
+    }
+    return { w: maxX + 1, h: maxY + 1 };
+  }
+
+  function placePieceCells(piece, rot, ox, oy) {
+    return rotateCellsCW(piece.base_cells, rot).map(function (c) { return [ox + c[0], oy + c[1]]; });
+  }
+
+  function cubeKey(x, y, z) {
+    return x + "," + y + "," + z;
+  }
+
+  function validateGravity(cubes) {
+    if (!cubes || !cubes.length) return false;
+    const set = new Set(cubes.map(function (c) { return cubeKey(c[0], c[1], c[2]); }));
+    if (set.size !== cubes.length) return false;
+    for (let i = 0; i < cubes.length; i++) {
+      const c = cubes[i];
+      if (c[0] < 0 || c[1] < 0 || c[2] < 0) return false;
+      if (c[2] > 0 && !set.has(cubeKey(c[0], c[1], c[2] - 1))) return false;
+    }
+    return true;
+  }
+
+  function cubeFaceTris(x, y, z) {
+    const u = x - y;
+    const v = x + y - 2 * z;
+    return {
+      top_L: (3 * u - 1) + "," + (3 * v - 6),
+      top_R: (3 * u + 1) + "," + (3 * v - 6),
+      left_T: (3 * u - 2) + "," + (3 * v - 3),
+      left_B: (3 * u - 1) + "," + (3 * v),
+      right_T: (3 * u + 2) + "," + (3 * v - 3),
+      right_B: (3 * u + 1) + "," + (3 * v),
+    };
+  }
+
+  function floorDiamondTris(x, y) {
+    const u = x - y;
+    const v = x + y + 2;
+    return [(3 * u - 1) + "," + (3 * v - 6), (3 * u + 1) + "," + (3 * v - 6)];
+  }
+
+  function renderIsoFrontMap(cubes) {
+    const front = {};
+    const sorted = (cubes || []).slice().sort(function (a, b) {
+      return (a[0] + a[1] + a[2]) - (b[0] + b[1] + b[2]) || a[0] - b[0] || a[1] - b[1];
+    });
+    for (let i = 0; i < sorted.length; i++) {
+      const c = sorted[i];
+      const tris = cubeFaceTris(c[0], c[1], c[2]);
+      const keys = Object.keys(tris);
+      for (let k = 0; k < keys.length; k++) {
+        front[tris[keys[k]]] = { x: c[0], y: c[1], z: c[2], face: keys[k] };
+      }
+    }
+    return front;
+  }
+
+  function countVisibleVsHidden(cubes) {
+    const front = renderIsoFrontMap(cubes);
+    const visSet = new Set();
+    Object.keys(front).forEach(function (tk) {
+      const f = front[tk];
+      visSet.add(cubeKey(f.x, f.y, f.z));
+    });
+    const visible = [];
+    const hidden = [];
+    for (let i = 0; i < cubes.length; i++) {
+      const c = cubes[i];
+      if (visSet.has(cubeKey(c[0], c[1], c[2]))) visible.push(c);
+      else hidden.push(c);
+    }
+    return {
+      total: cubes.length,
+      visibleCount: visible.length,
+      hiddenCount: hidden.length,
+      visible: visible,
+      hidden: hidden,
+    };
+  }
+
+  function isUnambiguousCubeTower(cubes, gridSize) {
+    if (!validateGravity(cubes)) return false;
+    const gs = gridSize || 3;
+    const cSet = new Set(cubes.map(function (c) { return cubeKey(c[0], c[1], c[2]); }));
+    const heights = {};
+    const nonEmpty = [];
+    for (let x = 0; x < gs; x++) {
+      for (let y = 0; y < gs; y++) {
+        let h = 0;
+        while (cSet.has(cubeKey(x, y, h))) h++;
+        heights[cellKey(x, y)] = h;
+        if (h > 0) nonEmpty.push([x, y]);
+      }
+    }
+    if (!nonEmpty.length) return false;
+
+    const colSet = new Set(nonEmpty.map(function (p) { return cellKey(p[0], p[1]); }));
+    const seen = new Set();
+    const queue = [nonEmpty[0]];
+    seen.add(cellKey(nonEmpty[0][0], nonEmpty[0][1]));
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (let d = 0; d < dirs.length; d++) {
+        const nk = cellKey(cur[0] + dirs[d][0], cur[1] + dirs[d][1]);
+        if (colSet.has(nk) && !seen.has(nk)) {
+          seen.add(nk);
+          queue.push([cur[0] + dirs[d][0], cur[1] + dirs[d][1]]);
+        }
+      }
+    }
+    if (seen.size !== colSet.size) return false;
+
+    const front = renderIsoFrontMap(cubes);
+    for (let x = 0; x < gs; x++) {
+      for (let y = 0; y < gs; y++) {
+        const h = heights[cellKey(x, y)];
+        if (h > 0) {
+          const tcTris = cubeFaceTris(x, y, h - 1);
+          const fL = front[tcTris.top_L];
+          const fR = front[tcTris.top_R];
+          if (
+            !fL || fL.x !== x || fL.y !== y || fL.z !== h - 1 ||
+            !fR || fR.x !== x || fR.y !== y || fR.z !== h - 1
+          ) return false;
+        } else {
+          const fTris = floorDiamondTris(x, y);
+          if (front[fTris[0]] || front[fTris[1]]) return false;
+        }
+        const candTris = cubeFaceTris(x, y, h);
+        const candKeys = Object.keys(candTris);
+        let visibleAdd = false;
+        for (let k = 0; k < candKeys.length; k++) {
+          const cur = front[candTris[candKeys[k]]];
+          if (!cur || (x + y + h) > (cur.x + cur.y + cur.z)) {
+            visibleAdd = true;
+            break;
+          }
+        }
+        if (!visibleAdd) return false;
+      }
+    }
+
+    const visSet = new Set();
+    Object.keys(front).forEach(function (tk) {
+      const f = front[tk];
+      visSet.add(cubeKey(f.x, f.y, f.z));
+    });
+    for (let i = 0; i < cubes.length; i++) {
+      const c = cubes[i];
+      if (!visSet.has(cubeKey(c[0], c[1], c[2]))) {
+        if (!cSet.has(cubeKey(c[0], c[1], c[2] + 1))) return false;
+      }
+    }
+    return true;
+  }
+
+  function projectCubes(cubes, view, gridSize) {
+    let maxZ = 0;
+    for (let i = 0; i < cubes.length; i++) {
+      if (cubes[i][2] > maxZ) maxZ = cubes[i][2];
+    }
+    const cols = gridSize;
+    const rows = view === "top" ? gridSize : Math.max(gridSize, maxZ + 1);
+    const filledSet = new Set();
+    for (let i = 0; i < cubes.length; i++) {
+      const x = cubes[i][0];
+      const y = cubes[i][1];
+      const z = cubes[i][2];
+      const c = view === "side" ? y : x;
+      const r = view === "top" ? y : (rows - 1 - z);
+      filledSet.add(cellKey(c, r));
+    }
+    return { cols: cols, rows: rows, cells: Array.from(filledSet).sort() };
+  }
+
+  function neg3(v) { return [-v[0], -v[1], -v[2]]; }
+  function vecKey(v) { return v[0] + "," + v[1] + "," + v[2]; }
+
+  function simulateCubeNet(cells) {
+    if (!Array.isArray(cells) || cells.length !== 6) {
+      return { valid: false, connected: false, faceMap: {}, overlaps: 0 };
+    }
+    const norm = normalizeCells(cells);
+    const byKey = {};
+    for (let i = 0; i < norm.length; i++) {
+      const k = cellKey(norm[i][0], norm[i][1]);
+      if (byKey[k]) return { valid: false, connected: false, faceMap: {}, overlaps: 1 };
+      byKey[k] = norm[i];
+    }
+    const startKey = cellKey(norm[0][0], norm[0][1]);
+    const queue = [{ x: norm[0][0], y: norm[0][1], right: [1, 0, 0], down: [0, 1, 0], normal: [0, 0, -1] }];
+    const visited = {};
+    const seenNormals = {};
+    let overlaps = 0;
+    const faceMap = {};
+    visited[startKey] = true;
+
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      const k = cellKey(cur.x, cur.y);
+      const nk = vecKey(cur.normal);
+      if (seenNormals[nk]) overlaps++;
+      else seenNormals[nk] = true;
+      faceMap[k] = { normal: cur.normal, label: NORMAL_LABELS[nk] || nk };
+
+      const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (let d = 0; d < dirs.length; d++) {
+        const dx = dirs[d][0];
+        const dy = dirs[d][1];
+        const nx = cur.x + dx;
+        const ny = cur.y + dy;
+        const nKey = cellKey(nx, ny);
+        if (!byKey[nKey] || visited[nKey]) continue;
+        visited[nKey] = true;
+        let nr;
+        let nd;
+        let nn;
+        if (dx === 1) { nr = cur.normal; nd = cur.down; nn = neg3(cur.right); }
+        else if (dx === -1) { nr = neg3(cur.normal); nd = cur.down; nn = cur.right; }
+        else if (dy === 1) { nr = cur.right; nd = cur.normal; nn = neg3(cur.down); }
+        else { nr = cur.right; nd = neg3(cur.normal); nn = cur.down; }
+        queue.push({ x: nx, y: ny, right: nr, down: nd, normal: nn });
+      }
+    }
+    const connected = Object.keys(visited).length === 6;
+    const valid = connected && Object.keys(seenNormals).length === 6 && overlaps === 0;
+    return { valid: valid, connected: connected, faceMap: faceMap, overlaps: overlaps };
+  }
+
+  function createSpatialInitialData(level) {
+    if (level.mode === "polyomino") {
+      const placements = {};
+      const trayRots = {};
+      (level.pieces || []).forEach(function (p) {
+        placements[p.id] = null;
+        trayRots[p.id] = (level.initial_tray_rots && level.initial_tray_rots[p.id]) || 0;
+      });
+      if (level.initial_placements) {
+        Object.keys(level.initial_placements).forEach(function (pid) {
+          const val = level.initial_placements[pid];
+          placements[pid] = val ? { x: val.x, y: val.y, rot: val.rot || 0 } : null;
+        });
+      }
+      return { placements: placements, trayRots: trayRots };
+    }
+    if (level.mode === "rotation") return { picked_id: null, wrong_ids: [] };
+    if (level.mode === "cubes") {
+      if (level.subkind === "blueprint") return { user_grid: [] };
+      return { guess: null, wrong_guesses: [] };
+    }
+    if (level.mode === "nets") {
+      if (level.subkind === "opposite_face") return { picked_cell: null, wrong_cells: [] };
+      return { picked_id: null, wrong_ids: [] };
+    }
+    return {};
+  }
+
+  function analyzeSpatial(level, data) {
+    if (level.mode === "polyomino") {
+      const targetSet = new Set(level.target_cells.map(function (c) { return cellKey(c[0], c[1]); }));
+      const placements = (data && data.placements) || {};
+      const occCount = {};
+      const outOfBounds = [];
+      const pieceCellsMap = {};
+      let placedCount = 0;
+
+      for (let i = 0; i < level.pieces.length; i++) {
+        const piece = level.pieces[i];
+        const pl = placements[piece.id];
+        if (!pl) continue;
+        placedCount++;
+        const abs = placePieceCells(piece, pl.rot || 0, pl.x, pl.y);
+        pieceCellsMap[piece.id] = abs;
+        for (let j = 0; j < abs.length; j++) {
+          const k = cellKey(abs[j][0], abs[j][1]);
+          occCount[k] = (occCount[k] || 0) + 1;
+          if (!targetSet.has(k)) outOfBounds.push(abs[j]);
+        }
+      }
+      const missing = [];
+      level.target_cells.forEach(function (c) {
+        if ((occCount[cellKey(c[0], c[1])] || 0) < 1) missing.push(c);
+      });
+      const overlaps = [];
+      Object.keys(occCount).forEach(function (k) {
+        if (occCount[k] >= 2) overlaps.push(parseCellKey(k));
+      });
+      const solved = placedCount === level.pieces.length && missing.length === 0 && outOfBounds.length === 0 && overlaps.length === 0;
+      const checks = [
+        { label: "Placed: " + placedCount + "/" + level.pieces.length, ok: placedCount === level.pieces.length },
+        { label: "Gaps: " + missing.length, ok: missing.length === 0 },
+      ];
+      if (overlaps.length > 0) checks.push({ label: "Overlaps: " + overlaps.length, ok: false, over: true });
+      if (outOfBounds.length > 0) checks.push({ label: "Outside: " + outOfBounds.length, ok: false, over: true });
+      return {
+        solved: solved,
+        placedCount: placedCount,
+        totalPieces: level.pieces.length,
+        missing: missing,
+        outOfBounds: outOfBounds,
+        overlaps: overlaps,
+        pieceCellsMap: pieceCellsMap,
+        checks: checks,
+      };
+    }
+
+    if (level.mode === "rotation") {
+      const pickedId = data ? data.picked_id : null;
+      const wrongIds = data && Array.isArray(data.wrong_ids) ? data.wrong_ids : [];
+      const correctOpt = (level.options || []).find(function (o) { return o.is_correct; });
+      const solved = !!(correctOpt && pickedId === correctOpt.id);
+      const checks = [{ label: "Turn: " + level.angle_deg + "° CW", ok: solved }];
+      if (wrongIds.length > 0) checks.push({ label: "Tries: " + (wrongIds.length + (solved ? 1 : 0)), ok: false });
+      return { solved: solved, pickedId: pickedId, correctId: correctOpt ? correctOpt.id : null, wrongCount: wrongIds.length, checks: checks };
+    }
+
+    if (level.mode === "cubes") {
+      if (level.subkind === "blueprint") {
+        const proj = projectCubes(level.cubes, level.view || "top", level.grid_size || 3);
+        const targetSet = new Set(proj.cells);
+        const userSet = new Set(data && Array.isArray(data.user_grid) ? data.user_grid : []);
+        let extra = 0;
+        let missing = 0;
+        userSet.forEach(function (k) { if (!targetSet.has(k)) extra++; });
+        targetSet.forEach(function (k) { if (!userSet.has(k)) missing++; });
+        const solved = extra === 0 && missing === 0 && targetSet.size > 0;
+        const checks = [{ label: "Painted: " + userSet.size + "/" + targetSet.size, ok: solved, over: userSet.size > targetSet.size }];
+        if (extra > 0) checks.push({ label: "Extra: " + extra, ok: false, over: true });
+        return { solved: solved, subkind: "blueprint", targetCount: targetSet.size, userCount: userSet.size, extraCount: extra, missingCount: missing, checks: checks };
+      }
+      const total = level.cubes.length;
+      const guess = data && typeof data.guess === "number" ? data.guess : null;
+      const wrongGuesses = data && Array.isArray(data.wrong_guesses) ? data.wrong_guesses : [];
+      const solved = guess === total;
+      const checks = [{ label: solved ? ("Exact: " + total + " blocks") : "Count all blocks", ok: solved }];
+      if (solved && level.hidden_count > 0) checks.push({ label: level.hidden_count + " hidden!", ok: true });
+      if (wrongGuesses.length > 0 && !solved) checks.push({ label: "Tries: " + wrongGuesses.length, ok: false });
+      return { solved: solved, subkind: "count", total: total, guess: guess, wrongCount: wrongGuesses.length, checks: checks };
+    }
+
+    if (level.mode === "nets") {
+      if (level.subkind === "opposite_face") {
+        const pickedKey = data ? data.picked_cell : null;
+        const wrongCells = data && Array.isArray(data.wrong_cells) ? data.wrong_cells : [];
+        const folded = simulateCubeNet(level.cells);
+        const starKey = cellKey(level.star_cell[0], level.star_cell[1]);
+        const starFace = folded.faceMap[starKey];
+        const targetNormalKey = starFace ? vecKey(neg3(starFace.normal)) : null;
+        let oppKey = null;
+        Object.keys(folded.faceMap).forEach(function (k) {
+          if (targetNormalKey && vecKey(folded.faceMap[k].normal) === targetNormalKey) oppKey = k;
+        });
+        const solved = !!(oppKey && pickedKey === oppKey);
+        const checks = [{ label: "Opposite to ⭐", ok: solved }];
+        if (wrongCells.length > 0) checks.push({ label: "Mistakes: " + wrongCells.length, ok: false });
+        return { solved: solved, subkind: "opposite_face", oppositeKey: oppKey, starKey: starKey, faceMap: folded.faceMap, wrongCount: wrongCells.length, checks: checks };
+      }
+      const pickedId = data ? data.picked_id : null;
+      const wrongIds = data && Array.isArray(data.wrong_ids) ? data.wrong_ids : [];
+      const correctOpt = (level.options || []).find(function (o) { return o.is_correct; });
+      const solved = !!(correctOpt && pickedId === correctOpt.id);
+      const checks = [{ label: level.subkind === "pick_broken" ? "Spot 1 broken net" : "Spot 1 valid net", ok: solved }];
+      if (wrongIds.length > 0) checks.push({ label: "Mistakes: " + wrongIds.length, ok: false });
+      return { solved: solved, subkind: level.subkind, pickedId: pickedId, correctId: correctOpt ? correctOpt.id : null, wrongCount: wrongIds.length, checks: checks };
+    }
+    return { solved: false, checks: [] };
+  }
+
   function analyze(level, data) {
     if (level.family === "matchsticks") return analyzeMatchsticks(level, data);
     if (level.family === "symmetry") return analyzeSymmetry(level, data);
     if (level.family === "scales") return analyzeScales(level, data);
     if (level.family === "sudoku") return analyzeSudoku(level, data);
     if (level.family === "robot") return analyzeRobot(level, data);
+    if (level.family === "spatial") return analyzeSpatial(level, data);
     return { solved: false, checks: [], reason: "" };
   }
 
@@ -1241,5 +1717,21 @@
     generateSudoku: generateSudoku,
     countSudokuSolutions: countSudokuSolutions,
     gradeSudokuLogic: gradeSudokuLogic,
+    cellKey: cellKey,
+    parseCellKey: parseCellKey,
+    normalizeCells: normalizeCells,
+    rotateCellsCW: rotateCellsCW,
+    rotatePointWithCellsCW: rotatePointWithCellsCW,
+    mirrorCellsX: mirrorCellsX,
+    mirrorPointWithCellsX: mirrorPointWithCellsX,
+    cellsKey: cellsKey,
+    isChiral: isChiral,
+    getBoundingBox: getBoundingBox,
+    placePieceCells: placePieceCells,
+    validateGravity: validateGravity,
+    countVisibleVsHidden: countVisibleVsHidden,
+    isUnambiguousCubeTower: isUnambiguousCubeTower,
+    projectCubes: projectCubes,
+    simulateCubeNet: simulateCubeNet,
   };
 })(window);

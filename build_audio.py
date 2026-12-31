@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent
 APP_DIR = ROOT / "home_app"
 LEVELS_JS = APP_DIR / "levels_data.js"
 REWARDS_JS = APP_DIR / "rewards.js"
+EXAMPLES_JS = APP_DIR / "examples.js"
 AUDIO_DIR = APP_DIR / "audio"
 MANIFEST_JS = APP_DIR / "audio_manifest.js"
 
@@ -152,7 +153,38 @@ def collect_generator_phrases() -> set[tuple[str, str]]:
     # Matchsticks — fallback
     phrases.add(("owl", "Move 1 stick so you have 1 clean square and 0 loose sticks!"))
 
+    # Spatial — Tangrams (polyomino)
+    for n in range(2, 6):
+        phrases.add(("owl", f"Drag or tap the {n} blocks — and rotate them — to fill the glowing cutout with zero gaps!"))
+    phrases.add(("clumsy", "Clumsy Bot jammed the blocks in sideways! Turn and slide them to fill the cutout cleanly."))
+
+    # Spatial — Rotation
+    for phrase in ("a quarter-turn (90°)", "a half-turn upside down (180°)", "a 270° clockwise turn"):
+        phrases.add(("owl", f"Spin the blue shape {phrase} clockwise. Which one matches without flipping it?"))
+        phrases.add(("clumsy", f"Clumsy Bot picked a flipped mirror instead of turning {phrase} clockwise! Find the true rotated match."))
+
+    # Spatial — 3D Cubes & Shadow Maps
+    phrases.add(("owl", "Count all the blocks in the tower — remember the hidden support blocks underneath!"))
+    phrases.add(("clumsy", "Clumsy Bot forgot the hidden support blocks underneath! How many blocks are really in this tower?"))
+    phrases.add(("owl", "Imagine looking straight down from a helicopter! Paint every square that has at least one block."))
+    for vlabel in ("FRONT", "SIDE"):
+        phrases.add(("owl", f"Look straight from the {vlabel} arrow! Paint the flat silhouette shadow you would see."))
+
+    # Spatial — Cube Nets
+    phrases.add(("owl", "Only one of these six-square cutouts folds cleanly into a closed cube! Tap it."))
+    phrases.add(("clumsy", "Clumsy Bot claims all of these fold into a cube, but one overlaps and leaves a hole! Tap the broken one."))
+    phrases.add(("owl", "Fold this paper pattern into a cube in your mind! Tap the square opposite the star."))
+
     return {(v, normalize_text(t)) for v, t in phrases if normalize_text(t)}
+
+
+def collect_example_phrases() -> set[tuple[str, str]]:
+    """Collect all English Worked Example narration lines directly from home_app/examples.js."""
+    src = EXAMPLES_JS.read_text(encoding="utf-8")
+    lines = re.findall(r'speak:\s*"([^"]+)"', src)
+    if len(lines) < 36:
+        raise RuntimeError(f"Expected >= 36 example narration lines in {EXAMPLES_JS}, found {len(lines)}")
+    return {("owl", normalize_text(line)) for line in lines if normalize_text(line)}
 
 
 def collect_reward_phrases() -> set[tuple[str, str]]:
@@ -187,7 +219,12 @@ def collect_reward_phrases() -> set[tuple[str, str]]:
 
 
 def collect_all_phrases() -> list[tuple[str, str]]:
-    all_set = collect_level_phrases() | collect_generator_phrases() | collect_reward_phrases()
+    all_set = (
+        collect_level_phrases()
+        | collect_generator_phrases()
+        | collect_reward_phrases()
+        | collect_example_phrases()
+    )
     return sorted(all_set, key=lambda item: (item[0], item[1]))
 
 

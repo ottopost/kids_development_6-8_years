@@ -645,6 +645,7 @@
       scales: { tier: 1, opt: "auto" },
       sudoku: { tier: 1, opt: "auto", opt2: "auto" },
       robot: { tier: 1, opt: "auto" },
+      spatial: { tier: 1, opt: "auto" },
     },
     data: null,
     history: [],
@@ -654,6 +655,9 @@
     selectedSudokuCell: null,
     selectedTransform: null,
     selectedBall: null,
+    selectedSpatialPiece: null,
+    cubeSliceZ: null,
+    bpPainting: null,
     weighTimer: null,
     confettiTimer: null,
     activeDrag: null,
@@ -983,6 +987,8 @@
     state.selectedSudokuCell = null;
     state.selectedTransform = null;
     state.selectedBall = null;
+    state.selectedSpatialPiece = null;
+    state.cubeSliceZ = null;
     state.robotVisual = null;
     state.lastSolvedLevelId = null;
     triggerAnim("level_enter");
@@ -1012,6 +1018,8 @@
       genOpts.avoidTheme = state.customLevel && state.customLevel.procedural ? state.customLevel.theme_name : "";
     } else if (moduleId === "robot") {
       genOpts.bugMode = cfg.opt === "build" ? false : (cfg.opt === "fix" ? true : "auto");
+    } else if (moduleId === "spatial") {
+      genOpts.mode = cfg.opt || "auto";
     }
 
     const lvl = PG.generate(moduleId, genOpts);
@@ -1032,6 +1040,8 @@
     state.selectedSudokuCell = null;
     state.selectedTransform = null;
     state.selectedBall = null;
+    state.selectedSpatialPiece = (lvl.family === "spatial" && lvl.mode === "polyomino" && lvl.pieces && lvl.pieces.length) ? lvl.pieces[0].id : null;
+    state.cubeSliceZ = null;
     state.robotVisual = null;
     state.lastSolvedLevelId = null;
     SoundFX.nav();
@@ -1143,6 +1153,593 @@
     const parts = eid.split(":");
     const xy = parts[1].split(",").map(Number);
     return { orient: parts[0], x: xy[0], y: xy[1] };
+  }
+
+  // -------------------------------------------------------------------
+  // Spatial Renderer (Tangram Cutout, Rotate, 3D Cubes, Cube Nets)
+  // -------------------------------------------------------------------
+  function getSpatialPieceRot(data, pieceId) {
+    const pl = data.placements && data.placements[pieceId];
+    if (pl) return pl.rot || 0;
+    return (data.trayRots && data.trayRots[pieceId]) || 0;
+  }
+
+  function rotateSelectedSpatialPiece() {
+    const level = getActiveLevel();
+    if (!level || level.family !== "spatial" || level.mode !== "polyomino" || !state.selectedSpatialPiece) return;
+    const pid = state.selectedSpatialPiece;
+    const pl = state.data.placements[pid];
+    if (pl) {
+      pl.rot = ((pl.rot || 0) + 1) % 4;
+      const piece = level.pieces.find(function (p) { return p.id === pid; });
+      const bb = E.getBoundingBox(E.rotateCellsCW(piece.base_cells, pl.rot));
+      pl.x = Math.max(0, Math.min(level.cols - bb.w, pl.x));
+      pl.y = Math.max(0, Math.min(level.rows - bb.h, pl.y));
+    } else {
+      state.data.trayRots[pid] = ((state.data.trayRots[pid] || 0) + 1) % 4;
+    }
+    pushHistory();
+    SoundFX.click();
+    render();
+  }
+
+  function drawSpatialPolyCells(svg, cells, color, cellPx, pad, opts) {
+    const o = opts || {};
+    cells.forEach(function (c) {
+      const rx = pad + c[0] * cellPx;
+      const ry = pad + c[1] * cellPx;
+      el("rect", {
+        x: rx + 2,
+        y: ry + 2,
+        width: cellPx - 4,
+        height: cellPx - 4,
+        rx: Math.max(4, Math.round(cellPx * 0.18)),
+        fill: color,
+        opacity: o.opacity !== undefined ? o.opacity : 1,
+        stroke: o.stroke || "rgba(255,255,255,0.6)",
+        "stroke-width": o.strokeWidth || 1.8,
+      }, svg);
+    });
+  }
+
+  function renderSpatialPolyomino(level, data, facts) {
+    const wrap = document.createElement("div");
+    wrap.className = "poly-wrap";
+    const cellPx = 56;
+    const pad = 16;
+    const svg = el("svg", {
+      viewBox: "0 0 " + (level.cols * cellPx + pad * 2) + " " + (level.rows * cellPx + pad * 2),
+      class: "poly-board-svg",
+      "aria-label": "Tangram cutout grid",
+    });
+    const targetSet = new Set(level.target_cells.map(function (c) { return E.cellKey(c[0], c[1]); }));
+    const overlapSet = new Set((facts.overlaps || []).map(function (c) { return E.cellKey(c[0], c[1]); }));
+    const oobSet = new Set((facts.outOfBounds || []).map(function (c) { return E.cellKey(c[0], c[1]); }));
+
+    // 1. Background grid + recessed cutout mold fill
+    for (let y = 0; y < level.rows; y++) {
+      for (let x = 0; x < level.cols; x++) {
+        const k = E.cellKey(x, y);
+        const isTarget = targetSet.has(k);
+        const cellRect = el("rect", {
+          x: pad + x * cellPx + (isTarget ? 0.5 : 3),
+          y: pad + y * cellPx + (isTarget ? 0.5 : 3),
+          width: cellPx - (isTarget ? 1 : 6),
+          height: cellPx - (isTarget ? 1 : 6),
+          rx: isTarget ? 3 : 9,
+          fill: isTarget ? (facts.solved ? "var(--ok-soft)" : "var(--accent-soft)") : "var(--svg-tile)",
+          stroke: isTarget ? "var(--border)" : "var(--svg-tile-stroke)",
+          "stroke-width": isTarget ? 0.9 : 1,
+          opacity: isTarget ? 1 : 0.55,
+          class: "hit",
+        }, svg);
+        cellRect.addEventListener("click", function () {
+          if (facts.solved || !state.selectedSpatialPiece) return;
+          const pid = state.selectedSpatialPiece;
+          const piece = level.pieces.find(function (p) { return p.id === pid; });
+          const rot = getSpatialPieceRot(data, pid);
+          const bb = E.getBoundingBox(E.rotateCellsCW(piece.base_cells, rot));
+          const ox = Math.max(0, Math.min(level.cols - bb.w, x));
+          const oy = Math.max(0, Math.min(level.rows - bb.h, y));
+          data.placements[pid] = { x: ox, y: oy, rot: rot };
+          pushHistory();
+          SoundFX.place();
+          render();
+        });
+      }
+    }
+
+    // 2. Unified bold outer cutout frame perimeter (no disjoint inner dashed boxes!)
+    const frameColor = facts.solved ? "var(--ok)" : "var(--accent)";
+    level.target_cells.forEach(function (c) {
+      const x = c[0];
+      const y = c[1];
+      const x0 = pad + x * cellPx;
+      const y0 = pad + y * cellPx;
+      const segs = [
+        { k: E.cellKey(x, y - 1), x1: x0, y1: y0, x2: x0 + cellPx, y2: y0 },
+        { k: E.cellKey(x, y + 1), x1: x0, y1: y0 + cellPx, x2: x0 + cellPx, y2: y0 + cellPx },
+        { k: E.cellKey(x - 1, y), x1: x0, y1: y0, x2: x0, y2: y0 + cellPx },
+        { k: E.cellKey(x + 1, y), x1: x0 + cellPx, y1: y0, x2: x0 + cellPx, y2: y0 + cellPx },
+      ];
+      segs.forEach(function (sg) {
+        if (!targetSet.has(sg.k)) {
+          el("line", {
+            x1: sg.x1, y1: sg.y1, x2: sg.x2, y2: sg.y2,
+            stroke: frameColor, "stroke-width": 4.2, "stroke-linecap": "round", "pointer-events": "none",
+          }, svg);
+        }
+      });
+    });
+
+    const previewG = el("g", { "pointer-events": "none" }, svg);
+
+    function startPieceDrag(ev, piece, fromBoard) {
+      if (facts.solved) return;
+      ev.preventDefault();
+      cancelActiveDrag();
+      state.selectedSpatialPiece = piece.id;
+      const startX = ev.clientX;
+      const startY = ev.clientY;
+      const rot = getSpatialPieceRot(data, piece.id);
+      const rCells = E.rotateCellsCW(piece.base_cells, rot);
+      const bb = E.getBoundingBox(rCells);
+      let moved = false;
+      let ghost = null;
+
+      function computeSnap(clientX, clientY) {
+        const rect = svg.getBoundingClientRect();
+        if (clientX < rect.left - 18 || clientX > rect.right + 18 || clientY < rect.top - 18 || clientY > rect.bottom + 18) return null;
+        const pt = clientToSvg(svg, clientX, clientY);
+        const ox = Math.max(0, Math.min(level.cols - bb.w, Math.round((pt.x - pad - (bb.w * cellPx) / 2) / cellPx)));
+        const oy = Math.max(0, Math.min(level.rows - bb.h, Math.round((pt.y - pad - (bb.h * cellPx) / 2) / cellPx)));
+        return { x: ox, y: oy };
+      }
+
+      function previewFits(snap) {
+        const otherOcc = new Set();
+        level.pieces.forEach(function (p) {
+          if (p.id === piece.id || !data.placements[p.id]) return;
+          E.placePieceCells(p, data.placements[p.id].rot || 0, data.placements[p.id].x, data.placements[p.id].y).forEach(function (c) {
+            otherOcc.add(E.cellKey(c[0], c[1]));
+          });
+        });
+        return rCells.every(function (c) {
+          const k = E.cellKey(snap.x + c[0], snap.y + c[1]);
+          return targetSet.has(k) && !otherOcc.has(k);
+        });
+      }
+
+      function cleanup() {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        if (ghost && ghost.parentNode) ghost.parentNode.removeChild(ghost);
+        previewG.innerHTML = "";
+        document.body.classList.remove("dragging");
+      }
+
+      function onMove(mev) {
+        if (Math.hypot(mev.clientX - startX, mev.clientY - startY) < 6 && !moved) return;
+        if (!moved) {
+          moved = true;
+          document.body.classList.add("dragging");
+          const layer = ensureDragLayer();
+          ghost = document.createElement("div");
+          ghost.className = "drag-ghost";
+          const gCell = 36;
+          const gSvg = el("svg", { viewBox: "0 0 " + (bb.w * gCell + 8) + " " + (bb.h * gCell + 8), width: bb.w * gCell + 8, height: bb.h * gCell + 8 });
+          drawSpatialPolyCells(gSvg, rCells, piece.color, gCell, 4);
+          ghost.appendChild(gSvg);
+          layer.appendChild(ghost);
+        }
+        const gw = bb.w * 36 + 8;
+        const gh = bb.h * 36 + 8;
+        ghost.style.transform = "translate3d(" + Math.round(mev.clientX - gw / 2) + "px," + Math.round(mev.clientY - gh / 2) + "px,0)";
+        previewG.innerHTML = "";
+        const snap = computeSnap(mev.clientX, mev.clientY);
+        if (snap) {
+          const fits = previewFits(snap);
+          drawSpatialPolyCells(previewG, rCells.map(function (c) { return [snap.x + c[0], snap.y + c[1]]; }), fits ? "#2b8a3e" : "#c92a2a", cellPx, pad, { opacity: 0.42, stroke: fits ? "#51cf66" : "#ff6b6b", strokeWidth: 2.5 });
+        }
+      }
+
+      function onUp(uev) {
+        state.activeDrag = null;
+        cleanup();
+        if (!moved) {
+          if (fromBoard && state.selectedSpatialPiece === piece.id) rotateSelectedSpatialPiece();
+          else { state.selectedSpatialPiece = piece.id; SoundFX.select(); render(); }
+          return;
+        }
+        const snap = computeSnap(uev.clientX, uev.clientY);
+        if (snap) { data.placements[piece.id] = { x: snap.x, y: snap.y, rot: rot }; SoundFX.place(); }
+        else { data.placements[piece.id] = null; data.trayRots[piece.id] = rot; SoundFX.click(); }
+        pushHistory();
+        render();
+      }
+
+      state.activeDrag = { cleanup: cleanup };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    }
+
+    // 3. Placed pieces
+    level.pieces.forEach(function (piece) {
+      const pl = data.placements[piece.id];
+      if (!pl) return;
+      const abs = (facts.pieceCellsMap && facts.pieceCellsMap[piece.id]) || E.placePieceCells(piece, pl.rot || 0, pl.x, pl.y);
+      const isSel = state.selectedSpatialPiece === piece.id;
+      const g = el("g", { class: "hit" }, svg);
+      abs.forEach(function (c) {
+        const k = E.cellKey(c[0], c[1]);
+        const isBad = overlapSet.has(k) || oobSet.has(k);
+        el("rect", {
+          x: pad + c[0] * cellPx + 3, y: pad + c[1] * cellPx + 3, width: cellPx - 6, height: cellPx - 6, rx: 10,
+          fill: piece.color, opacity: isBad ? 0.74 : 0.96,
+          stroke: isBad ? "var(--bad)" : (isSel ? "#ffffff" : "rgba(255,255,255,0.45)"),
+          "stroke-width": isBad ? 4 : (isSel ? 3.5 : 1.5),
+        }, g);
+        if (isBad) {
+          el("text", { x: pad + c[0] * cellPx + cellPx / 2, y: pad + c[1] * cellPx + cellPx / 2 + 6, "text-anchor": "middle", "font-size": 18, "font-weight": 900, fill: "#fff" }, g).textContent = "!";
+        }
+      });
+      if (isSel && abs.length && !facts.solved) {
+        el("text", { x: pad + abs[0][0] * cellPx + cellPx / 2, y: pad + abs[0][1] * cellPx + cellPx / 2 + 5, "text-anchor": "middle", "font-size": 16, "font-weight": 900, fill: "#fff", "pointer-events": "none" }, g).textContent = "↻";
+      }
+      g.addEventListener("pointerdown", function (ev) { startPieceDrag(ev, piece, true); });
+    });
+    wrap.appendChild(svg);
+
+    const toolbar = document.createElement("div");
+    toolbar.className = "poly-toolbar";
+    const rotBtn = document.createElement("button");
+    rotBtn.type = "button";
+    rotBtn.className = "big-pill-btn";
+    rotBtn.disabled = facts.solved || !state.selectedSpatialPiece;
+    rotBtn.textContent = "↻ Rotate 90°";
+    rotBtn.addEventListener("click", rotateSelectedSpatialPiece);
+    toolbar.appendChild(rotBtn);
+
+    const trayBtn = document.createElement("button");
+    trayBtn.type = "button";
+    trayBtn.className = "big-pill-btn";
+    trayBtn.disabled = facts.solved || !(state.selectedSpatialPiece && data.placements[state.selectedSpatialPiece]);
+    trayBtn.textContent = "↩ To Tray";
+    trayBtn.addEventListener("click", function () {
+      const pid = state.selectedSpatialPiece;
+      if (!pid || !data.placements[pid]) return;
+      data.trayRots[pid] = data.placements[pid].rot || 0;
+      data.placements[pid] = null;
+      pushHistory();
+      SoundFX.click();
+      render();
+    });
+    toolbar.appendChild(trayBtn);
+    wrap.appendChild(toolbar);
+
+    const tray = document.createElement("div");
+    tray.className = "poly-tray";
+    level.pieces.forEach(function (piece) {
+      const placed = !!data.placements[piece.id];
+      const isClumsy = (level.clumsy_ids || []).indexOf(piece.id) >= 0;
+      const rot = getSpatialPieceRot(data, piece.id);
+      const rCells = E.rotateCellsCW(piece.base_cells, rot);
+      const bb = E.getBoundingBox(rCells);
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "poly-piece-btn" + (state.selectedSpatialPiece === piece.id ? " selected" : "") + (placed ? (isClumsy && !facts.solved ? " clumsy-placed" : " placed") : "");
+      const mCell = 14;
+      const pSvg = el("svg", { viewBox: "0 0 " + (bb.w * mCell + 8) + " " + (bb.h * mCell + 8), width: bb.w * mCell + 8, height: bb.h * mCell + 8 });
+      drawSpatialPolyCells(pSvg, rCells, piece.color, mCell, 4, { strokeWidth: 1 });
+      b.appendChild(pSvg);
+      const tag = document.createElement("span");
+      tag.className = "poly-piece-tag";
+      tag.textContent = placed ? (piece.label + " ✓") : ("Shape " + piece.label);
+      b.appendChild(tag);
+      b.addEventListener("pointerdown", function (ev) { startPieceDrag(ev, piece, false); });
+      tray.appendChild(b);
+    });
+    wrap.appendChild(tray);
+    return wrap;
+  }
+
+  function makeSpatialShapeThumb(cells, anchor, color, sizePx) {
+    const bb = E.getBoundingBox(cells);
+    const maxDim = Math.max(bb.w, bb.h, 3);
+    const pad = 10;
+    const cell = (sizePx - pad * 2) / maxDim;
+    const ox = pad + ((maxDim - bb.w) * cell) / 2;
+    const oy = pad + ((maxDim - bb.h) * cell) / 2;
+    const svg = el("svg", { viewBox: "0 0 " + sizePx + " " + sizePx });
+    el("rect", { x: 2, y: 2, width: sizePx - 4, height: sizePx - 4, rx: 14, fill: "var(--svg-tile)", stroke: "var(--svg-tile-stroke)", "stroke-width": 1.2 }, svg);
+    cells.forEach(function (c) {
+      const isA = anchor && anchor[0] === c[0] && anchor[1] === c[1];
+      el("rect", {
+        x: ox + c[0] * cell + 1.5, y: oy + c[1] * cell + 1.5, width: cell - 3, height: cell - 3,
+        rx: Math.max(4, Math.round(cell * 0.2)), fill: isA ? "#fab005" : color, stroke: "var(--svg-shape-stroke)", "stroke-width": 1.8,
+      }, svg);
+      if (isA) el("circle", { cx: ox + c[0] * cell + cell / 2, cy: oy + c[1] * cell + cell / 2, r: Math.max(3, cell * 0.16), fill: "#fff" }, svg);
+    });
+    return svg;
+  }
+
+  function renderSpatialRotation(level, data, facts) {
+    const wrap = document.createElement("div");
+    wrap.className = "rot-wrap";
+    const topRow = document.createElement("div");
+    topRow.className = "rot-target-row";
+    const tCard = document.createElement("div");
+    tCard.className = "rot-target-card";
+    const tLbl = document.createElement("div");
+    tLbl.className = "rot-target-lbl";
+    tLbl.textContent = facts.solved ? "Turned " + level.angle_deg + "°!" : "Original Shape";
+    const tSvg = makeSpatialShapeThumb(level.base_cells, level.anchor_cell, "#4c6ef5", 112);
+    tSvg.classList.add("rot-target-svg");
+    if (facts.solved) tSvg.style.transform = "rotate(" + level.angle_deg + "deg)";
+    tCard.appendChild(tLbl);
+    tCard.appendChild(tSvg);
+    topRow.appendChild(tCard);
+    const arrow = document.createElement("div");
+    arrow.className = "rot-arrow-badge";
+    arrow.innerHTML = "<span class='rot-arrow-ico'>↻</span><span class='rot-arrow-deg'>" + level.angle_deg + "° CW</span>";
+    topRow.appendChild(arrow);
+    wrap.appendChild(topRow);
+
+    const grid = document.createElement("div");
+    grid.className = "rot-options-grid";
+    const wrongSet = new Set(data.wrong_ids || []);
+    level.options.forEach(function (opt) {
+      const isWrong = wrongSet.has(opt.id);
+      const isBot = level.bot_wrong_id === opt.id;
+      const isRight = facts.solved && opt.is_correct;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "rot-opt-card" + (isRight ? " correct" : (isWrong ? " wrong" : (isBot ? " bot-wrong" : "")));
+      btn.disabled = facts.solved || isWrong;
+      if (isBot && !isWrong) {
+        const tag = document.createElement("span");
+        tag.className = "bot-tag";
+        tag.textContent = "🤪 Bot";
+        btn.appendChild(tag);
+      }
+      btn.appendChild(makeSpatialShapeThumb(opt.cells, opt.anchor, isRight ? "#2b8a3e" : (isWrong ? "#c92a2a" : "#748ffc"), 104));
+      const lbl = document.createElement("span");
+      lbl.className = "rot-opt-lbl";
+      lbl.textContent = isRight ? ("Option " + opt.id + " ✓") : (isWrong ? (opt.kind === "mirrored" ? "Flipped!" : "Not a match") : ("Option " + opt.id));
+      btn.appendChild(lbl);
+      btn.addEventListener("click", function () {
+        if (facts.solved || isWrong) return;
+        data.picked_id = opt.id;
+        if (opt.is_correct) SoundFX.place();
+        else { if (data.wrong_ids.indexOf(opt.id) < 0) data.wrong_ids.push(opt.id); SoundFX.bonk(); }
+        pushHistory();
+        render();
+      });
+      grid.appendChild(btn);
+    });
+    wrap.appendChild(grid);
+    return wrap;
+  }
+
+  function renderSpatialCubes(level, data, facts) {
+    const wrap = document.createElement("div");
+    wrap.className = "cubes-wrap";
+    const stage = document.createElement("div");
+    stage.className = "cubes-stage";
+    const isoCard = document.createElement("div");
+    isoCard.className = "cubes-iso-card";
+
+    const dx = 26; const dy = 15; const dz = 30; const cx0 = 130; const cy0 = 132;
+    const svg = el("svg", { viewBox: "0 0 260 232", class: "cubes-iso-svg", "aria-label": "3D cube tower" });
+    for (let x = 0; x < level.grid_size; x++) {
+      for (let y = 0; y < level.grid_size; y++) {
+        const px = cx0 + (x - y) * dx;
+        const py = cy0 + (x + y) * dy - (level.grid_size - 1) * dy + 24;
+        el("polygon", {
+          points: [[px, py - dy], [px + dx, py], [px, py + dy], [px - dx, py]].map(function (p) { return p.join(","); }).join(" "),
+          fill: "var(--svg-tile)", stroke: "var(--border)", "stroke-width": 1.2,
+        }, svg);
+      }
+    }
+    const colors = [
+      { top: "#748ffc", left: "#5c7cfa", right: "#3b5bdb" },
+      { top: "#ffd43b", left: "#fcc419", right: "#e67700" },
+      { top: "#63e6be", left: "#38d9a9", right: "#099268" },
+      { top: "#ffa8a8", left: "#ff8787", right: "#e03131" },
+    ];
+    level.cubes.filter(function (c) { return state.cubeSliceZ === null || c[2] <= state.cubeSliceZ; })
+      .slice().sort(function (a, b) { return (a[0] + a[1] + a[2]) - (b[0] + b[1] + b[2]) || a[0] - b[0] || a[1] - b[1]; })
+      .forEach(function (c) {
+        const px = cx0 + (c[0] - c[1]) * dx;
+        const py = cy0 + (c[0] + c[1]) * dy - (level.grid_size - 1) * dy + 24 - c[2] * dz;
+        const col = colors[c[2] % colors.length];
+        function poly(pts, fill) {
+          el("polygon", { points: pts.map(function (p) { return p.join(","); }).join(" "), fill: fill, stroke: "rgba(18,22,33,0.5)", "stroke-width": 1.3, "stroke-linejoin": "round" }, svg);
+        }
+        poly([[px - dx, py - dz], [px, py + dy - dz], [px, py + dy], [px - dx, py]], col.left);
+        poly([[px, py + dy - dz], [px + dx, py - dz], [px + dx, py], [px, py + dy]], col.right);
+        poly([[px, py - dy - dz], [px + dx, py - dz], [px, py + dy - dz], [px - dx, py - dz]], col.top);
+      });
+    if (level.subkind === "blueprint") {
+      const info = { top: { x: 130, y: 18, txt: "↓ TOP VIEW" }, front: { x: 64, y: 218, txt: "↗ FRONT" }, side: { x: 196, y: 218, txt: "SIDE ↖" } }[level.view];
+      if (info) el("text", { x: info.x, y: info.y, "text-anchor": "middle", "font-size": 12, "font-weight": 900, fill: "var(--accent)" }, svg).textContent = info.txt;
+    }
+    isoCard.appendChild(svg);
+
+    const maxZ = level.cubes.reduce(function (m, c) { return Math.max(m, c[2]); }, 0);
+    if (maxZ >= 1 && (facts.solved || level.subkind === "blueprint")) {
+      const sBar = document.createElement("div");
+      sBar.className = "slice-bar";
+      const allBtn = document.createElement("button");
+      allBtn.type = "button";
+      allBtn.className = "gen-pill mini" + (state.cubeSliceZ === null ? " selected" : "");
+      allBtn.textContent = "All";
+      allBtn.addEventListener("click", function () { state.cubeSliceZ = null; SoundFX.click(); render(); });
+      sBar.appendChild(allBtn);
+      for (let z = 0; z <= maxZ; z++) {
+        const zb = document.createElement("button");
+        zb.type = "button";
+        zb.className = "gen-pill mini" + (state.cubeSliceZ === z ? " selected" : "");
+        zb.textContent = "Floor " + (z + 1);
+        zb.addEventListener("click", function () { state.cubeSliceZ = z; SoundFX.click(); render(); });
+        sBar.appendChild(zb);
+      }
+      isoCard.appendChild(sBar);
+    }
+    stage.appendChild(isoCard);
+
+    if (level.subkind === "blueprint") {
+      const bpCard = document.createElement("div");
+      bpCard.className = "blueprint-card";
+      const bpTitle = document.createElement("div");
+      bpTitle.className = "blueprint-title";
+      bpTitle.textContent = level.view_label + " Shadow Map";
+      bpCard.appendChild(bpTitle);
+      const grid = document.createElement("div");
+      grid.className = "blueprint-grid";
+      grid.style.gridTemplateColumns = "repeat(" + level.proj_cols + ", 1fr)";
+      const userSet = new Set(data.user_grid || []);
+      for (let r = 0; r < level.proj_rows; r++) {
+        for (let c = 0; c < level.proj_cols; c++) {
+          const k = E.cellKey(c, r);
+          const on = userSet.has(k);
+          const cell = document.createElement("button");
+          cell.type = "button";
+          cell.className = "bp-cell" + (on ? (facts.solved ? " solved-on" : " on") : "");
+          cell.addEventListener("click", function () {
+            if (facts.solved) return;
+            const next = new Set(data.user_grid || []);
+            if (next.has(k)) next.delete(k);
+            else next.add(k);
+            data.user_grid = Array.from(next).sort();
+            pushHistory();
+            SoundFX.click();
+            render();
+          });
+          grid.appendChild(cell);
+        }
+      }
+      bpCard.appendChild(grid);
+      const cap = document.createElement("div");
+      cap.className = "bp-axis-caption";
+      cap.textContent = level.view === "top" ? "Back row on top · Front below" : "Floor row on bottom · Roof on top";
+      bpCard.appendChild(cap);
+      stage.appendChild(bpCard);
+      wrap.appendChild(stage);
+      return wrap;
+    }
+
+    wrap.appendChild(stage);
+    const numRow = document.createElement("div");
+    numRow.className = "cubes-count-row";
+    const wrongSet = new Set(data.wrong_guesses || []);
+    (level.choices || []).forEach(function (n) {
+      const isWrong = wrongSet.has(n);
+      const isRight = facts.solved && n === facts.total;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "cube-num-btn" + (isRight ? " correct" : (isWrong ? " wrong" : ""));
+      b.disabled = facts.solved || isWrong;
+      b.textContent = level.bot_guess === n && !isWrong ? (n + " 🤪") : String(n);
+      b.addEventListener("click", function () {
+        if (facts.solved || isWrong) return;
+        data.guess = n;
+        if (n === facts.total) SoundFX.place();
+        else { if (data.wrong_guesses.indexOf(n) < 0) data.wrong_guesses.push(n); SoundFX.bonk(); }
+        pushHistory();
+        render();
+      });
+      numRow.appendChild(b);
+    });
+    wrap.appendChild(numRow);
+    return wrap;
+  }
+
+  function drawSpatialNetSvg(cells, sizePx, opts) {
+    const o = opts || {};
+    const norm = E.normalizeCells(cells);
+    const bb = E.getBoundingBox(norm);
+    const maxDim = Math.max(bb.w, bb.h, 3);
+    const pad = 10;
+    const cell = (sizePx - pad * 2) / maxDim;
+    const ox = pad + ((maxDim - bb.w) * cell) / 2;
+    const oy = pad + ((maxDim - bb.h) * cell) / 2;
+    const svg = el("svg", { viewBox: "0 0 " + sizePx + " " + sizePx });
+    const cellSet = new Set(norm.map(function (c) { return E.cellKey(c[0], c[1]); }));
+    norm.forEach(function (c) {
+      const k = E.cellKey(c[0], c[1]);
+      const isStar = o.starKey === k;
+      const isOpp = o.oppKey === k;
+      const isWrong = o.wrongSet && o.wrongSet.has(k);
+      const g = el("g", { class: o.onCellClick ? "net-cell-hit" : "" }, svg);
+      el("rect", { x: ox + c[0] * cell + 1, y: oy + c[1] * cell + 1, width: cell - 2, height: cell - 2, rx: 4, fill: isOpp ? "#2b8a3e" : (isStar ? "#fab005" : (isWrong ? "#fa5252" : (o.fill || "#5c7cfa"))), opacity: isWrong ? 0.55 : 0.95, stroke: "rgba(255,255,255,0.85)", "stroke-width": 1.6 }, g);
+      if (cellSet.has(E.cellKey(c[0] + 1, c[1]))) el("line", { x1: ox + (c[0] + 1) * cell, y1: oy + c[1] * cell + 3, x2: ox + (c[0] + 1) * cell, y2: oy + (c[1] + 1) * cell - 3, stroke: "#fff", "stroke-width": 1.5, "stroke-dasharray": "3 3" }, g);
+      if (cellSet.has(E.cellKey(c[0], c[1] + 1))) el("line", { x1: ox + c[0] * cell + 3, y1: oy + (c[1] + 1) * cell, x2: ox + (c[0] + 1) * cell - 3, y2: oy + (c[1] + 1) * cell, stroke: "#fff", "stroke-width": 1.5, "stroke-dasharray": "3 3" }, g);
+      if (isStar) el("text", { x: ox + c[0] * cell + cell / 2, y: oy + c[1] * cell + cell / 2 + Math.round(cell * 0.16), "text-anchor": "middle", "font-size": Math.round(cell * 0.48) }, g).textContent = "⭐";
+      else if (o.faceLabels && o.faceLabels[k]) el("text", { x: ox + c[0] * cell + cell / 2, y: oy + c[1] * cell + cell / 2 + 4, "text-anchor": "middle", "font-size": Math.max(9, Math.round(cell * 0.2)), "font-weight": 900, fill: "#fff" }, g).textContent = o.faceLabels[k].label.slice(0, 3).toUpperCase();
+      if (o.onCellClick) g.addEventListener("click", function () { o.onCellClick(k); });
+    });
+    return svg;
+  }
+
+  function renderSpatialNets(level, data, facts) {
+    const wrap = document.createElement("div");
+    wrap.className = "nets-wrap";
+    if (level.subkind === "opposite_face") {
+      const wrongSet = new Set(data.wrong_cells || []);
+      const starKey = E.cellKey(level.star_cell[0], level.star_cell[1]);
+      const svg = drawSpatialNetSvg(level.cells, 260, {
+        starKey: starKey, oppKey: facts.solved ? facts.oppositeKey : null, wrongSet: wrongSet, faceLabels: facts.solved ? facts.faceMap : null,
+        onCellClick: function (k) {
+          if (facts.solved || k === starKey || wrongSet.has(k)) return;
+          data.picked_cell = k;
+          if (k === facts.oppositeKey) SoundFX.place();
+          else { data.wrong_cells.push(k); SoundFX.bonk(); }
+          pushHistory();
+          render();
+        },
+      });
+      svg.classList.add("net-single-svg");
+      wrap.appendChild(svg);
+      return wrap;
+    }
+    const grid = document.createElement("div");
+    grid.className = "nets-grid";
+    const wrongSet = new Set(data.wrong_ids || []);
+    level.options.forEach(function (opt) {
+      const isWrong = wrongSet.has(opt.id);
+      const isRight = facts.solved && opt.is_correct;
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "net-card" + (isRight ? " correct" : (isWrong ? " wrong" : ""));
+      card.disabled = facts.solved || isWrong;
+      const folded = facts.solved && isRight && opt.folds_ok ? E.simulateCubeNet(opt.cells) : null;
+      card.appendChild(drawSpatialNetSvg(opt.cells, 118, { fill: isRight ? (level.subkind === "pick_broken" ? "#c2255c" : "#2b8a3e") : (isWrong ? "#c92a2a" : "#4c6ef5"), faceLabels: folded ? folded.faceMap : null }));
+      const lbl = document.createElement("span");
+      lbl.className = "rot-opt-lbl";
+      lbl.textContent = isRight ? (level.subkind === "pick_broken" ? "Overlaps! ✓" : "Valid Cube! ✓") : (isWrong ? (opt.folds_ok ? "Actually works!" : "Overlaps!") : ("Net " + opt.id));
+      card.appendChild(lbl);
+      card.addEventListener("click", function () {
+        if (facts.solved || isWrong) return;
+        data.picked_id = opt.id;
+        if (opt.is_correct) SoundFX.place();
+        else { if (data.wrong_ids.indexOf(opt.id) < 0) data.wrong_ids.push(opt.id); SoundFX.bonk(); }
+        pushHistory();
+        render();
+      });
+      grid.appendChild(card);
+    });
+    wrap.appendChild(grid);
+    return wrap;
+  }
+
+  function renderSpatial(level, data, facts) {
+    if (level.mode === "rotation") return renderSpatialRotation(level, data, facts);
+    if (level.mode === "cubes") return renderSpatialCubes(level, data, facts);
+    if (level.mode === "nets") return renderSpatialNets(level, data, facts);
+    return renderSpatialPolyomino(level, data, facts);
   }
 
   // -------------------------------------------------------------------
@@ -3593,6 +4190,7 @@
     scales: "Scales",
     sudoku: "Sudoku",
     robot: "Lightbot",
+    spatial: "Spatial",
   };
 
   function renderGenBar(moduleId, level) {
@@ -3693,6 +4291,12 @@
         { val: "auto", label: "Mix" },
         { val: "build", label: "Build" },
         { val: "fix", label: "Fix Bot" },
+      ],
+      spatial: [
+        { val: "auto", label: "Mix" },
+        { val: "polyomino", label: "Tangrams" },
+        { val: "rotation", label: "Rotate" },
+        { val: "3d", label: "3D" },
       ],
     };
 
@@ -4365,6 +4969,7 @@
     else if (level.family === "scales") contentEl = renderScales(level, state.data, facts, anim);
     else if (level.family === "sudoku") contentEl = renderSudoku(level, state.data, facts, anim);
     else if (level.family === "robot") contentEl = renderRobotSvg(level, state.robotVisual);
+    else if (level.family === "spatial") contentEl = renderSpatial(level, state.data, facts, anim);
 
     if (contentEl) wrap.appendChild(contentEl);
     bCard.appendChild(wrap);
@@ -4408,6 +5013,12 @@
           ? "Tap a command below to insert it before #" + (state.selectedCmdIdx + 1) + "!"
           : "Tap a command to replace #" + (state.selectedCmdIdx + 1) + ", or choose Insert / Delete.")
         : "Build steps, drag to reorder, and use Step or Run to test!";
+    } else if (level.family === "spatial") {
+      const exUnseen = window.WorkedExamples && !window.WorkedExamples.hasSeen(window.WorkedExamples.getKeyForLevel(level));
+      if (level.mode === "polyomino") helper.textContent = exUnseen ? "New here? Tap 👀 Example to watch how blocks fit!" : "Drag blocks into the cutout mold, or tap a block and Rotate (R).";
+      else if (level.mode === "rotation") helper.textContent = "Compare the corners carefully — mirror flips do NOT count as turns!";
+      else if (level.mode === "cubes") helper.textContent = level.subkind === "blueprint" ? "Tap squares to paint the exact flat shadow from that arrow!" : "Every hidden block holds up a taller block above it.";
+      else helper.textContent = level.subkind === "opposite_face" ? "Fold mentally along the dashed white creases." : "Count all 6 faces and watch for two flaps colliding!";
     }
     bCard.appendChild(helper);
 
@@ -4697,6 +5308,25 @@
     const actions = document.createElement("div");
     actions.className = "action-row";
 
+    if (window.WorkedExamples) {
+      const exKey = window.WorkedExamples.getKeyForLevel(level);
+      const exBtn = document.createElement("button");
+      exBtn.type = "button";
+      exBtn.className = "ctrl-btn ex-btn" + (window.WorkedExamples.hasSeen(exKey) ? "" : " ex-nudge");
+      exBtn.textContent = "👀 Example";
+      exBtn.title = "Watch a quick step-by-step example";
+      exBtn.addEventListener("click", function () {
+        VoiceBox.stop();
+        SoundFX.drawer();
+        window.WorkedExamples.open(exKey, {
+          soundEnabled: SoundFX.enabled,
+          speak: function (txt, elRef) { speakText(txt, "en", "owl", elRef); },
+          onClose: function () { VoiceBox.stop(); render(); },
+        });
+      });
+      actions.appendChild(exBtn);
+    }
+
     const undoBtn = document.createElement("button");
     undoBtn.className = "ctrl-btn";
     undoBtn.textContent = "↩";
@@ -4711,6 +5341,8 @@
       state.selectedSudokuCell = null;
       state.selectedTransform = null;
       state.selectedBall = null;
+      state.selectedSpatialPiece = null;
+      state.cubeSliceZ = null;
       state.robotVisual = null;
       SoundFX.undo();
       render();
@@ -4766,14 +5398,22 @@
     render();
   });
 
-  // Escape closes open header panels/popovers; laptop keyboard input for Sudoku levels
+  // Escape closes open example modal or header panels; R rotates Tangram piece; keyboard input for Sudoku
   window.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && window.WorkedExamples && window.WorkedExamples.isOpen()) {
+      window.WorkedExamples.close();
+      return;
+    }
     if (ev.key === "Escape" && state.activePanel) {
       state.activePanel = null;
       render();
       return;
     }
     const level = getActiveLevel();
+    if (level && level.family === "spatial" && level.mode === "polyomino" && (ev.key === "r" || ev.key === "R")) {
+      rotateSelectedSpatialPiece();
+      return;
+    }
     if (!level || level.family !== "sudoku" || !state.selectedSudokuCell || state.replayActive) return;
     if (ev.key === "Backspace" || ev.key === "Delete") {
       ev.preventDefault();

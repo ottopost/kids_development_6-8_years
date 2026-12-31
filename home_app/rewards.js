@@ -18,7 +18,7 @@
   const ENDLESS_STEP = 250;
   const ENDLESS_BONUS = 50;
 
-  const LOGIC_MODULES = ["matchsticks", "symmetry", "scales", "sudoku", "robot"];
+  const LOGIC_MODULES = ["matchsticks", "symmetry", "scales", "sudoku", "robot", "spatial"];
   const TRIAL_MODULES = new Set();
 
   function isTrialModule(modId) {
@@ -31,6 +31,7 @@
     scales: { icon: "⚖️", name: "Scales", name_ru: "Весы" },
     sudoku: { icon: "🧩", name: "Sudoku", name_ru: "Судоку" },
     robot: { icon: "🤖", name: "Lightbot", name_ru: "Робот" },
+    spatial: { icon: "🧱", name: "Spatial", name_ru: "Пространство" },
   };
 
   const MONTH_NAMES = [
@@ -204,19 +205,32 @@
       check: function (ctx) { return getModuleCount(ctx, "robot") >= 25; },
     },
     {
+      id: "spatial_builder",
+      icon: "🧱",
+      category: "topics",
+      title: "Spatial Builder",
+      title_ru: "Мастер 3D",
+      desc: "Solve 25 Spatial puzzles.",
+      desc_ru: "Реши 25 пространственных задачек.",
+      speak_en: "Achievement unlocked! Spatial Builder! Twenty-five spatial puzzles solved with amazing three D vision!",
+      speak_ru: "Достижение открыто! Мастер 3D! Двадцать пять пространственных задачек позади!",
+      progress: function (ctx) { return { cur: Math.min(25, getModuleCount(ctx, "spatial")), max: 25 }; },
+      check: function (ctx) { return getModuleCount(ctx, "spatial") >= 25; },
+    },
+    {
       id: "all_five_logic",
       icon: "🧠",
       category: "topics",
       title: "Logic Master",
       title_ru: "Мастер логики",
-      desc: "Solve 10 puzzles in all 5 logic topics.",
-      desc_ru: "Реши по 10 задачек во всех 5 темах логики.",
-      speak_en: "Achievement unlocked! Logic Master! Ten puzzles solved in matchsticks, mirrors, scales, sudoku, and Lightbot!",
-      speak_ru: "Достижение открыто! Мастер логики! По десять задачек во всех пяти темах логики!",
+      desc: "Solve 10 puzzles in all 6 logic topics.",
+      desc_ru: "Реши по 10 задачек во всех 6 темах логики.",
+      speak_en: "Achievement unlocked! Logic Master! Ten puzzles solved in matchsticks, mirrors, scales, sudoku, Lightbot, and spatial!",
+      speak_ru: "Достижение открыто! Мастер логики! По десять задачек во всех шести темах логики!",
       progress: function (ctx) {
         let sum = 0;
         LOGIC_MODULES.forEach(function (m) { sum += Math.min(10, getModuleCount(ctx, m)); });
-        return { cur: sum, max: 50 };
+        return { cur: sum, max: 60 };
       },
       check: function (ctx) {
         return LOGIC_MODULES.every(function (m) { return getModuleCount(ctx, m) >= 10; });

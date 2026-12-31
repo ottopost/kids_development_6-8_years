@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Fair Test Lab" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Fair Test Lab (Ages 6–8) · Beta</title>
+  <script>
+    try {
+      document.documentElement.dataset.theme = localStorage.getItem("logic_lab_theme_v1") || "dark";
+    } catch (_) {
+      document.documentElement.dataset.theme = "dark";
+    }
+  </script>
+  <link rel="stylesheet" href="../../style.css?v=16" />
+  <link rel="stylesheet" href="fairtest.css?v=2" />
+</head>
+<body>
+  <main class="shell" id="app"></main>
+  <script defer src="fairtest_engine.js?v=2"></script>
+  <script defer src="fairtest_gen.js?v=2"></script>
+  <script defer src="fairtest_app.js?v=2"></script>
+</body>
+</html>

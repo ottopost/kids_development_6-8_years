@@ -7,6 +7,7 @@ import http.client
 import http.server
 import json
 import re
+import shutil
 import sqlite3
 import ssl
 import subprocess
@@ -108,6 +109,7 @@ class TestHomeApp(unittest.TestCase):
             "generators.js",
             "rewards.js",
             "auth.js",
+            "examples.js",
             "app.js",
         ]
         self.assertFalse((HOME_APP / "igroteka_single.html").exists(), "Stale Russian bundle should be removed")
@@ -116,7 +118,7 @@ class TestHomeApp(unittest.TestCase):
         self.assertFalse((HOME_APP / "illustrations.js").exists(), "Reading illustrations should be removed")
         self.assertFalse((ROOT / "build_reading_levels.py").exists(), "Reading builder should be removed")
 
-        strict_no_cyrillic = {"index.html", "style.css", "audio_manifest.js", "engine.js", "generators.js", "auth.js"}
+        strict_no_cyrillic = {"index.html", "style.css", "audio_manifest.js", "engine.js", "generators.js", "auth.js", "examples.js"}
         for name in required:
             p = HOME_APP / name
             self.assertTrue(p.is_file(), f"Missing {p}")
@@ -153,10 +155,11 @@ class TestHomeApp(unittest.TestCase):
         self.assertLess(html.index("engine.js"), html.index("generators.js"))
         self.assertLess(html.index("generators.js"), html.index("rewards.js"))
         self.assertLess(html.index("rewards.js"), html.index("auth.js"))
-        self.assertLess(html.index("auth.js"), html.index("app.js"))
+        self.assertLess(html.index("auth.js"), html.index("examples.js"))
+        self.assertLess(html.index("examples.js"), html.index("app.js"))
 
     def test_js_syntax_balance(self) -> None:
-        for name in ("levels_data.js", "audio_manifest.js", "engine.js", "generators.js", "rewards.js", "auth.js", "app.js"):
+        for name in ("levels_data.js", "audio_manifest.js", "engine.js", "generators.js", "rewards.js", "auth.js", "examples.js", "app.js"):
             src = (HOME_APP / name).read_text(encoding="utf-8")
             ok, msg = _check_balanced_js(src)
             self.assertTrue(ok, f"{name}: {msg}")
@@ -217,16 +220,16 @@ class TestHomeApp(unittest.TestCase):
         for token in ("generateSudoku", "countSudokuSolutions", "gradeSudokuLogic"):
             self.assertIn(token, engine_js, f"Missing {token} in engine.js")
         gen_js = (HOME_APP / "generators.js").read_text(encoding="utf-8")
-        for token in ("PuzzleGen", "StarEconomy", "generateMatchsticks", "generateSymmetry", "generateScales", "generateRobot", "getNextStarReward"):
+        for token in ("PuzzleGen", "StarEconomy", "generateMatchsticks", "generateSymmetry", "generateScales", "generateRobot", "generateSpatial", "getNextStarReward"):
             self.assertIn(token, gen_js, f"Missing {token} in generators.js")
         rewards_js = (HOME_APP / "rewards.js").read_text(encoding="utf-8")
-        for token in ("ACH_VERSION", "MILESTONE_LADDER", "ACHIEVEMENTS", "isTrialModule", "robot_coder", "getNextMilestone", "claimMilestones", "renderCalendar", "renderStarsCalendarDrawer", "renderAchievementsBoard", "showCelebrationQueue"):
+        for token in ("ACH_VERSION", "MILESTONE_LADDER", "ACHIEVEMENTS", "isTrialModule", "robot_coder", "spatial_builder", "getNextMilestone", "claimMilestones", "renderCalendar", "renderStarsCalendarDrawer", "renderAchievementsBoard", "showCelebrationQueue"):
             self.assertIn(token, rewards_js, f"Missing {token} in rewards.js")
         app_js = (HOME_APP / "app.js").read_text(encoding="utf-8")
-        for token in ("VoiceBox", "AUDIO_MANIFEST", "LogicAuth", "startProcedural", "gen-bar", "logic_lab_session_v1", "logic_lab_solved_log_v1", "star-pill", "log-drawer", "window.Rewards", "ach-btn", "renderAchievementsDrawer", "auth-controls", "app-header", "header-popover", "prompt-speak-btn", "gen-filter-btn"):
+        for token in ("VoiceBox", "AUDIO_MANIFEST", "LogicAuth", "startProcedural", "gen-bar", "logic_lab_session_v1", "logic_lab_solved_log_v1", "star-pill", "log-drawer", "window.Rewards", "ach-btn", "renderAchievementsDrawer", "auth-controls", "app-header", "header-popover", "prompt-speak-btn", "gen-filter-btn", "renderSpatial", "WorkedExamples", "ex-btn"):
             self.assertIn(token, app_js, f"Missing {token} in app.js")
         style_css = (HOME_APP / "style.css").read_text(encoding="utf-8")
-        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer", ".cal-grid", ".ms-card", ".ach-board", ".reward-toast", "@keyframes toastIn", "@keyframes targetCatch", ".ach-prog", ".same-sym", ".error-step", ".auth-controls", ".auth-modal", ".app-header", ".header-popover", ".prompt-speak-btn", ".gen-filter-btn"):
+        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer", ".cal-grid", ".ms-card", ".ach-board", ".reward-toast", "@keyframes toastIn", "@keyframes targetCatch", ".ach-prog", ".same-sym", ".error-step", ".auth-controls", ".auth-modal", ".app-header", ".header-popover", ".prompt-speak-btn", ".gen-filter-btn", ".ex-modal-backdrop", ".poly-board-svg", "repeat(3, minmax(0, 1fr))"):
             self.assertIn(token, style_css, f"Missing {token} in style.css")
 
     def test_static_audio_manifest_complete(self) -> None:
@@ -254,24 +257,122 @@ class TestHomeApp(unittest.TestCase):
         # Every achievement speak_en must be present
         rewards_src = (HOME_APP / "rewards.js").read_text(encoding="utf-8")
         speak_lines = re.findall(r'speak_en:\s*"(Achievement unlocked![^"]+)"', rewards_src)
-        self.assertEqual(len(speak_lines), 14)
+        self.assertEqual(len(speak_lines), 15)
         for line in speak_lines:
             k = f"owl|{tts_server.strip_emojis(line)}"
             self.assertIn(k, manifest, f"Missing achievement audio: {k}")
+
+        # Every Worked Example narration line must be present
+        examples_src = (HOME_APP / "examples.js").read_text(encoding="utf-8")
+        ex_lines = re.findall(r'speak:\s*"([^"]+)"', examples_src)
+        self.assertGreaterEqual(len(ex_lines), 36)
+        for line in ex_lines:
+            k = f"owl|{tts_server.strip_emojis(line)}"
+            self.assertIn(k, manifest, f"Missing example audio: {k}")
 
         # Fixed milestone celebration lines must be present
         for target, bonus in ((25, 5), (75, 10), (150, 15), (300, 25), (500, 40)):
             k = f"owl|Milestone reached! {target} stars! You earned a bonus of {bonus} extra stars!"
             self.assertIn(k, manifest, f"Missing milestone audio: {k}")
 
-        # Regression checks for high-tier procedural prompt coverage
+        # Regression checks for high-tier procedural prompt coverage (incl. Spatial)
         for k in (
             "owl|Remove 2 sticks so you keep exactly 6 squares and 0 loose sticks!",
             "owl|Remove 4 sticks so you keep exactly 3 squares and 0 loose sticks!",
             "owl|One of the 5 balls is heavier! Find it in at most 2 weighings.",
             "owl|One of the 12 balls is heavier! Find it in at most 3 weighings.",
+            "owl|Drag or tap the 2 blocks — and rotate them — to fill the glowing cutout with zero gaps!",
+            "clumsy|Clumsy Bot forgot the hidden support blocks underneath! How many blocks are really in this tower?",
+            "owl|Fold this paper pattern into a cube in your mind! Tap the square opposite the star.",
         ):
             self.assertIn(k, manifest, f"Missing procedural audio: {k}")
+
+    @unittest.skipUnless(shutil.which("gjs"), "gjs runtime not available")
+    def test_spatial_and_examples_in_prod_engine(self) -> None:
+        levels_src = (HOME_APP / "levels_data.js").read_text(encoding="utf-8")
+        eng_src = (HOME_APP / "engine.js").read_text(encoding="utf-8")
+        gen_src = (HOME_APP / "generators.js").read_text(encoding="utf-8")
+        ex_src = (HOME_APP / "examples.js").read_text(encoding="utf-8")
+
+        driver = r"""
+        const E = globalThis.HomeEngine;
+        const PG = globalThis.PuzzleGen;
+        const WE = globalThis.WorkedExamples;
+        const errors = [];
+
+        if (!PG.isProceduralModule("spatial")) errors.push("spatial not in LOGIC_MODULES");
+        if (E.MODULES.length !== 6) errors.push("expected 6 modules, got " + E.MODULES.length);
+
+        PG.VALID_CUBE_NETS.forEach(function (n, i) {
+          if (!E.simulateCubeNet(n).valid) errors.push("valid net " + i + " failed");
+        });
+        PG.INVALID_CUBE_NETS.forEach(function (n, i) {
+          if (E.simulateCubeNet(n).valid) errors.push("invalid net " + i + " accepted");
+        });
+        if (E.isUnambiguousCubeTower([[0,0,0],[1,1,0],[1,1,1],[1,0,0],[0,1,0]], 2)) {
+          errors.push("ambiguous hidden filled back corner accepted");
+        }
+        if (!E.isUnambiguousCubeTower([[0,0,0],[0,0,1],[1,0,0],[0,1,0],[1,1,0]], 2)) {
+          errors.push("valid 2x2 staircase rejected");
+        }
+
+        const modes = ["polyomino", "rotation", "3d"];
+        let count = 0;
+        modes.forEach(function (m) {
+          for (let tier = 1; tier <= 5; tier++) {
+            for (let r = 0; r < 6; r++) {
+              count++;
+              const lvl = PG.generate("spatial", { tier: tier, mode: m });
+              if (!lvl || lvl.family !== "spatial") { errors.push("missing spatial level"); continue; }
+              const init = E.createInitialData(lvl);
+              if (E.analyze(lvl, init).solved) errors.push(lvl.id + ": initially solved");
+
+              const sol = E.createInitialData(lvl);
+              if (lvl.mode === "polyomino") {
+                if (tier === 1 && lvl.pieces.length !== 2) errors.push(lvl.id + ": tier 1 tangram should have 2 pieces");
+                sol.placements = JSON.parse(JSON.stringify(lvl.solution.placements));
+              } else if (lvl.mode === "rotation") {
+                if (!E.isChiral(lvl.base_cells)) errors.push(lvl.id + ": non-chiral rotation");
+                sol.picked_id = lvl.solution.picked_id;
+              } else if (lvl.mode === "cubes") {
+                if (!E.isUnambiguousCubeTower(lvl.cubes, lvl.grid_size)) errors.push(lvl.id + ": ambiguous cube tower");
+                const vis = E.countVisibleVsHidden(lvl.cubes);
+                vis.hidden.forEach(function (hc) {
+                  const without = lvl.cubes.filter(function (c) { return !(c[0] === hc[0] && c[1] === hc[1] && c[2] === hc[2]); });
+                  if (E.validateGravity(without)) errors.push(lvl.id + ": non-load-bearing hidden cube");
+                });
+                if (lvl.subkind === "count") sol.guess = lvl.solution.guess;
+                else sol.user_grid = lvl.solution.user_grid.slice();
+              } else if (lvl.mode === "nets") {
+                if (lvl.subkind === "opposite_face") sol.picked_cell = lvl.solution.picked_cell;
+                else sol.picked_id = lvl.solution.picked_id;
+              }
+              const res = E.analyze(lvl, sol);
+              if (!res.solved) errors.push(lvl.id + ": solution failed verify");
+              const ek = WE.getKeyForLevel(lvl);
+              if (!WE.EXAMPLES[ek]) errors.push("missing example for " + ek);
+            }
+          }
+        });
+
+        // Ensure WorkedExamples covers all 12 challenge keys
+        ["matchsticks","symmetry","scales_order","scales_weigh","scales_algebra","scales_balls","sudoku","robot","spatial_polyomino","spatial_rotation","spatial_cubes","spatial_nets"].forEach(function (k) {
+          if (!WE.EXAMPLES[k] || WE.EXAMPLES[k].steps.length !== 3) errors.push("bad example " + k);
+        });
+        print(JSON.stringify({ count: count, errors: errors }));
+        """
+        preamble = "globalThis.window = globalThis; globalThis.localStorage = { getItem: function(){ return null; }, setItem: function(){} };\n"
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tmp:
+            tmp.write(preamble + levels_src + "\n" + eng_src + "\n" + gen_src + "\n" + ex_src + "\n" + driver)
+            tmp_path = Path(tmp.name)
+        try:
+            proc = subprocess.run(["gjs", str(tmp_path)], capture_output=True, text=True, timeout=20, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            result = json.loads(proc.stdout.strip().splitlines()[-1])
+            self.assertGreaterEqual(result["count"], 90)
+            self.assertEqual(result["errors"], [], "\n".join(result["errors"][:10]))
+        finally:
+            tmp_path.unlink(missing_ok=True)
 
     def test_worker_and_d1_schema_valid(self) -> None:
         schema_path = ROOT / "migrations" / "0001_init.sql"
