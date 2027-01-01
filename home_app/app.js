@@ -5938,9 +5938,11 @@
 
     if (level.family !== "robot" && !(level.family === "scales" && (level.kind === "find_heavy" || level.kind === "locked_weigh" || level.kind === "exact_slots"))) {
       const repBtn = document.createElement("button");
-      repBtn.className = "ctrl-btn";
-      repBtn.textContent = "▶ Replay";
+      repBtn.type = "button";
+      repBtn.className = "ctrl-btn replay-btn";
+      repBtn.innerHTML = "▶<span class='replay-lbl'> Replay</span>";
       repBtn.title = "Replay your moves";
+      repBtn.setAttribute("aria-label", "Replay your moves");
       repBtn.disabled = state.history.length <= 1 || state.replayActive;
       repBtn.addEventListener("click", startReplay);
       actions.appendChild(repBtn);

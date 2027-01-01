@@ -922,14 +922,14 @@ class TestHomeApp(unittest.TestCase):
         try:
             for path in (
                 "/",
-                "/style.css?v=20",
-                "/levels_data.js?v=20",
-                "/audio_manifest.js?v=20",
-                "/engine.js?v=20",
-                "/generators.js?v=20",
-                "/rewards.js?v=20",
-                "/auth.js?v=20",
-                "/app.js?v=20",
+                "/style.css?v=21",
+                "/levels_data.js?v=21",
+                "/audio_manifest.js?v=21",
+                "/engine.js?v=21",
+                "/generators.js?v=21",
+                "/rewards.js?v=21",
+                "/auth.js?v=21",
+                "/app.js?v=21",
             ):
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)

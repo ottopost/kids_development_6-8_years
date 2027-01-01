@@ -4322,6 +4322,10 @@ body.dragging {
   .ctrl-btn { padding: 0 10px; min-width: 42px; min-height: 44px; font-size: 13.5px; }
   .new-puzzle-btn { min-width: 44px; justify-content: center; }
 }
+@media (max-width: 385px) {
+  .replay-lbl { display: none; }
+  .action-row { gap: 5px; }
+}
 
 /* Bottom Sheet Overlay System */
 @keyframes sheetUp {
@@ -4396,7 +4400,7 @@ body.dragging {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-right: 4px;
+  padding-right: 8px;
   padding-bottom: 4px;
 }
 .bottom-sheet-body .cal-nav-btn {
