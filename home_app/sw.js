@@ -1,7 +1,7 @@
 /* Logic Lab Service Worker — Offline-First App Shell + On-Demand Audio Cache */
 "use strict";
 
-const ASSET_VERSION = "21";
+const ASSET_VERSION = "22";
 const APP_CACHE = "logic-lab-app-v" + ASSET_VERSION;
 const AUDIO_CACHE = "logic-lab-audio-v1";
 

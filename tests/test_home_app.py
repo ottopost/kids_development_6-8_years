@@ -267,7 +267,7 @@ class TestHomeApp(unittest.TestCase):
         # Every Worked Example narration line must be present
         examples_src = (HOME_APP / "examples.js").read_text(encoding="utf-8")
         ex_lines = re.findall(r'speak:\s*"([^"]+)"', examples_src)
-        self.assertGreaterEqual(len(ex_lines), 36)
+        self.assertGreaterEqual(len(ex_lines), 72)
         for line in ex_lines:
             k = f"owl|{tts_server.strip_emojis(line)}"
             self.assertIn(k, manifest, f"Missing example audio: {k}")
@@ -277,34 +277,81 @@ class TestHomeApp(unittest.TestCase):
             k = f"owl|Milestone reached! {target} stars! You earned a bonus of {bonus} extra stars!"
             self.assertIn(k, manifest, f"Missing milestone audio: {k}")
 
-        # Regression checks for high-tier procedural prompt coverage (incl. Spatial)
+        # Regression checks for high-tier procedural prompt coverage (incl. Matchsticks & Spatial)
         for k in (
             "owl|Remove 2 sticks so you keep exactly 6 squares and 0 loose sticks!",
             "owl|Remove 4 sticks so you keep exactly 3 squares and 0 loose sticks!",
+            "owl|Move 1 stick to make the math equation true!",
+            "owl|Move 2 sticks to make the math equation true!",
+            "owl|Remove 1 stick to make the math equation true!",
+            "owl|Move 2 sticks so the exact same cup shape stays, and the star is outside!",
+            "owl|Move 2 sticks to flip this shape upside down!",
             "owl|One of the 5 balls is heavier! Find it in at most 2 weighings.",
             "owl|One of the 12 balls is heavier! Find it in at most 3 weighings.",
             "owl|Drag or tap the 2 blocks — and rotate them — to fill the glowing cutout with zero gaps!",
+            "owl|Turn the blue shape clockwise from 12 to 3! Which one matches without flipping it?",
+            "owl|Turn the blue shape counter-clockwise from 12 to 9! Which one matches without flipping it?",
             "clumsy|Clumsy Bot forgot the hidden support blocks underneath! How many blocks are really in this tower?",
+            "owl|Look straight along the big SIDE arrow! Match the green and orange dots to paint the flat shadow.",
             "owl|Fold this paper pattern into a cube in your mind! Tap the square opposite the star.",
         ):
             self.assertIn(k, manifest, f"Missing procedural audio: {k}")
 
-    @unittest.skipUnless(shutil.which("gjs"), "gjs runtime not available")
+        # Zero speechSynthesis fallback anywhere in app.js
+        app_src = (HOME_APP / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("speechSynthesis", app_src, "app.js must not fall back to speechSynthesis")
+
+    def _run_js_driver(self, source: str) -> dict:
+        runtime = shutil.which("node") or shutil.which("gjs")
+        if not runtime:
+            self.skipTest("Neither node nor gjs runtime available")
+        is_node = Path(runtime).name == "node"
+        print_shim = "const print = function (s) { console.log(s); };\n" if is_node else ""
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tmp:
+            tmp.write(print_shim + source)
+            tmp_path = Path(tmp.name)
+        try:
+            proc = subprocess.run([runtime, str(tmp_path)], capture_output=True, text=True, timeout=30, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            return json.loads(proc.stdout.strip().splitlines()[-1])
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
     def test_spatial_and_examples_in_prod_engine(self) -> None:
         levels_src = (HOME_APP / "levels_data.js").read_text(encoding="utf-8")
         eng_src = (HOME_APP / "engine.js").read_text(encoding="utf-8")
         gen_src = (HOME_APP / "generators.js").read_text(encoding="utf-8")
         ex_src = (HOME_APP / "examples.js").read_text(encoding="utf-8")
+        man_src = (HOME_APP / "audio_manifest.js").read_text(encoding="utf-8")
 
         driver = r"""
         const E = globalThis.HomeEngine;
         const PG = globalThis.PuzzleGen;
         const WE = globalThis.WorkedExamples;
+        const MANIFEST = globalThis.AUDIO_MANIFEST || {};
         const errors = [];
+
+        function normSpeech(t) {
+          return String(t || "")
+            .replace(/[\u2019\u2018]/g, "'")
+            .replace(/[\u201c\u201d]/g, '"')
+            .replace(/…/g, "...")
+            .replace(/[\u{1F1E0}-\u{1F1FF}\u{1F300}-\u{1F5FF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u2600-\u27BF\u2300-\u23FF\u2B00-\u2BFF\uFE0E\uFE0F\u200D\u20E3]+/gu, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+        }
+        function checkAudio(lvl) {
+          const voice = lvl.bot_role === "clumsy" ? "clumsy" : "owl";
+          const k = voice + "|" + normSpeech(lvl.prompt_text);
+          if (!MANIFEST[k] && !MANIFEST["owl|" + normSpeech(lvl.prompt_text)]) {
+            errors.push("MISSING_AUDIO: " + k);
+          }
+        }
 
         if (!PG.isProceduralModule("spatial")) errors.push("spatial not in LOGIC_MODULES");
         if (E.MODULES.length !== 6) errors.push("expected 6 modules, got " + E.MODULES.length);
 
+        // Cube nets validity
         PG.VALID_CUBE_NETS.forEach(function (n, i) {
           if (!E.simulateCubeNet(n).valid) errors.push("valid net " + i + " failed");
         });
@@ -318,14 +365,31 @@ class TestHomeApp(unittest.TestCase):
           errors.push("valid 2x2 staircase rejected");
         }
 
-        const modes = ["polyomino", "rotation", "3d"];
+        // SIDE projection mirror fix verification
+        const sideLeft = E.projectCubes([[2, 2, 0]], "side", 3).cells;
+        const sideRight = E.projectCubes([[2, 0, 0]], "side", 3).cells;
+        if (sideLeft.join(",") !== "0,2") errors.push("SIDE left corner expected 0,2 got " + sideLeft.join(","));
+        if (sideRight.join(",") !== "2,2") errors.push("SIDE right corner expected 2,2 got " + sideRight.join(","));
+
+        // Spatial generation + Cube Nets isolation + Clock Rotation invariants
+        const modes = ["polyomino", "rotation", "3d", "nets", "auto"];
         let count = 0;
+        let sawCW = false;
+        let sawCCW = false;
         modes.forEach(function (m) {
           for (let tier = 1; tier <= 5; tier++) {
-            for (let r = 0; r < 6; r++) {
+            const reps = (m === "auto" || m === "3d") ? 12 : 6;
+            for (let r = 0; r < reps; r++) {
               count++;
               const lvl = PG.generate("spatial", { tier: tier, mode: m });
               if (!lvl || lvl.family !== "spatial") { errors.push("missing spatial level"); continue; }
+              checkAudio(lvl);
+              if ((m === "auto" || m === "3d") && lvl.mode === "nets") {
+                errors.push("nets leaked into spatial mode=" + m + " T" + tier);
+              }
+              if (m === "nets" && lvl.bonus_age !== "8+") {
+                errors.push("nets missing bonus_age 8+");
+              }
               const init = E.createInitialData(lvl);
               if (E.analyze(lvl, init).solved) errors.push(lvl.id + ": initially solved");
 
@@ -335,6 +399,16 @@ class TestHomeApp(unittest.TestCase):
                 sol.placements = JSON.parse(JSON.stringify(lvl.solution.placements));
               } else if (lvl.mode === "rotation") {
                 if (!E.isChiral(lvl.base_cells)) errors.push(lvl.id + ": non-chiral rotation");
+                if (lvl.prompt_text.indexOf("°") >= 0 || lvl.title.indexOf("°") >= 0) {
+                  errors.push(lvl.id + ": degree symbol found in rotation text: " + lvl.prompt_text);
+                }
+                if (/clockwise.*clockwise/i.test(lvl.prompt_text)) {
+                  errors.push(lvl.id + ": repeated clockwise wording: " + lvl.prompt_text);
+                }
+                if (lvl.turn_dir === "cw") sawCW = true;
+                if (lvl.turn_dir === "ccw") sawCCW = true;
+                if (tier <= 3 && !lvl.anchor_cell) errors.push(lvl.id + ": missing anchor on T" + tier);
+                if (tier >= 4 && lvl.anchor_cell) errors.push(lvl.id + ": unexpected anchor on T" + tier);
                 sol.picked_id = lvl.solution.picked_id;
               } else if (lvl.mode === "cubes") {
                 if (!E.isUnambiguousCubeTower(lvl.cubes, lvl.grid_size)) errors.push(lvl.id + ": ambiguous cube tower");
@@ -356,27 +430,113 @@ class TestHomeApp(unittest.TestCase):
             }
           }
         });
+        if (!sawCW || !sawCCW) errors.push("rotation generator did not produce both CW and CCW");
 
-        // Ensure WorkedExamples covers all 12 challenge keys
-        ["matchsticks","symmetry","scales_order","scales_weigh","scales_algebra","scales_balls","sudoku","robot","spatial_polyomino","spatial_rotation","spatial_cubes","spatial_nets"].forEach(function (k) {
+        // Matchsticks all 6 modes + max_moves enforcement + clean-to-clean + equation audio
+        const mModes = ["auto", "square", "diag", "tri", "olympiad", "math"];
+        mModes.forEach(function (gm) {
+          for (let tier = 1; tier <= 5; tier++) {
+            for (let r = 0; r < 10; r++) {
+              count++;
+              const lvl = PG.generate("matchsticks", { tier: tier, gridMode: gm });
+              if (!lvl) { errors.push("null matchstick " + gm + " T" + tier); continue; }
+              checkAudio(lvl);
+              const init = E.createInitialData(lvl);
+              const initRes = E.analyze(lvl, init);
+              if (initRes.solved) errors.push(lvl.id + ": matchstick initially solved");
+              if (lvl.subtype === "clean" && initRes.loose_sticks.length !== 0) {
+                errors.push(lvl.id + ": clean puzzle starts with loose sticks");
+              }
+              const solRes = E.analyze(lvl, { edges: lvl.solution.edges.slice() });
+              if (!solRes.solved) errors.push(lvl.id + ": matchstick sol failed " + JSON.stringify(solRes.checks));
+              if (lvl.goal.max_moves !== undefined && solRes.moves_used > lvl.goal.max_moves) {
+                errors.push(lvl.id + ": solution exceeds max_moves");
+              }
+              if (lvl.grid_type === "equation" && (!solRes.equation || !solRes.equation.holds)) {
+                errors.push(lvl.id + ": equation solution does not hold");
+              }
+            }
+          }
+        });
+
+        // Verify strict max_moves failure when exceeding budget
+        const olyCup = PG.generate("matchsticks", { tier: 3, gridMode: "olympiad" });
+        if (olyCup && olyCup.goal && olyCup.goal.max_moves !== undefined) {
+          const zeroMoveCheck = E.analyze(olyCup, { edges: olyCup.initial_edges.slice() });
+          if (zeroMoveCheck.solved) errors.push("0-move olympiad should not pass");
+        }
+        // Explicitly test max_moves > budget on a 2-move clean triangle puzzle
+        const testMaxMoveLvl = {
+          family: "matchsticks", grid_type: "square", allow_diag: false, cols: 4, rows: 3, mode: "move",
+          initial_edges: ["h:0,0","h:0,1","v:0,0","v:1,0"],
+          goal: { exact_stick_count: 4, exact_total_squares: 1, max_loose_sticks: 0, max_moves: 1 },
+        };
+        const twoMovesRes = E.analyze(testMaxMoveLvl, { edges: ["h:2,1","h:2,2","v:2,1","v:3,1"] });
+        if (twoMovesRes.solved) errors.push("max_moves=1 should reject 4-move shift");
+
+        // Verify audio manifest coverage for symmetry, scales, robot
+        for (let tier = 1; tier <= 5; tier++) {
+          ["auto","v","h","vh","d"].forEach(function (ax) {
+            for (let i = 0; i < 4; i++) checkAudio(PG.generate("symmetry", { tier: tier, axes: ax }));
+          });
+          ["auto","order","locked_weigh","broken_scale","exact_slots","transform","find_heavy"].forEach(function (k) {
+            for (let i = 0; i < 4; i++) checkAudio(PG.generate("scales", { tier: tier, kind: k }));
+          });
+          ["auto","build","fix"].forEach(function (bm) {
+            const bug = bm === "build" ? false : (bm === "fix" ? true : "auto");
+            for (let i = 0; i < 4; i++) checkAudio(PG.generate("robot", { tier: tier, bugMode: bug }));
+          });
+        }
+
+        // Ensure WorkedExamples covers all 24 dedicated challenge keys & routes every subtype
+        const expectedKeys = [
+          "matchsticks_move", "matchsticks_remove", "matchsticks_tri", "matchsticks_diag", "matchsticks_olympiad", "matchsticks_math",
+          "symmetry_v", "symmetry_h", "symmetry_vh", "symmetry_d",
+          "scales_order", "scales_weigh", "scales_liar", "scales_slots", "scales_algebra", "scales_balls",
+          "sudoku", "robot_build", "robot_fix",
+          "spatial_polyomino", "spatial_rotation", "spatial_cubes_count", "spatial_cubes_shadow", "spatial_nets",
+        ];
+        expectedKeys.forEach(function (k) {
           if (!WE.EXAMPLES[k] || WE.EXAMPLES[k].steps.length !== 3) errors.push("bad example " + k);
         });
+        const routingChecks = [
+          [{ family: "matchsticks", grid_type: "square", mode: "move" }, "matchsticks_move"],
+          [{ family: "matchsticks", grid_type: "square", mode: "remove" }, "matchsticks_remove"],
+          [{ family: "matchsticks", grid_type: "tri", mode: "move" }, "matchsticks_tri"],
+          [{ family: "matchsticks", grid_type: "square", allow_diag: true, mode: "move" }, "matchsticks_diag"],
+          [{ family: "matchsticks", subtype: "olympiad", mode: "move" }, "matchsticks_olympiad"],
+          [{ family: "matchsticks", grid_type: "equation", mode: "move" }, "matchsticks_math"],
+          [{ family: "symmetry", axes: ["v"] }, "symmetry_v"],
+          [{ family: "symmetry", axes: ["h"] }, "symmetry_h"],
+          [{ family: "symmetry", axes: ["v", "h"] }, "symmetry_vh"],
+          [{ family: "symmetry", axes: ["d"] }, "symmetry_d"],
+          [{ family: "scales", kind: "order" }, "scales_order"],
+          [{ family: "scales", kind: "locked_weigh" }, "scales_weigh"],
+          [{ family: "scales", kind: "broken_scale" }, "scales_liar"],
+          [{ family: "scales", kind: "exact_slots" }, "scales_slots"],
+          [{ family: "scales", kind: "transform" }, "scales_algebra"],
+          [{ family: "scales", kind: "find_heavy" }, "scales_balls"],
+          [{ family: "sudoku" }, "sudoku"],
+          [{ family: "robot", initial_program: [] }, "robot_build"],
+          [{ family: "robot", initial_program: ["F", "L"] }, "robot_fix"],
+          [{ family: "spatial", mode: "polyomino" }, "spatial_polyomino"],
+          [{ family: "spatial", mode: "rotation" }, "spatial_rotation"],
+          [{ family: "spatial", mode: "cubes", subkind: "count" }, "spatial_cubes_count"],
+          [{ family: "spatial", mode: "cubes", subkind: "blueprint" }, "spatial_cubes_shadow"],
+          [{ family: "spatial", mode: "nets" }, "spatial_nets"],
+        ];
+        routingChecks.forEach(function (pair) {
+          const got = WE.getKeyForLevel(pair[0]);
+          if (got !== pair[1]) errors.push("route mismatch: expected " + pair[1] + " got " + got);
+        });
+
         print(JSON.stringify({ count: count, errors: errors }));
         """
         preamble = "globalThis.window = globalThis; globalThis.localStorage = { getItem: function(){ return null; }, setItem: function(){} };\n"
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tmp:
-            tmp.write(preamble + levels_src + "\n" + eng_src + "\n" + gen_src + "\n" + ex_src + "\n" + driver)
-            tmp_path = Path(tmp.name)
-        try:
-            proc = subprocess.run(["gjs", str(tmp_path)], capture_output=True, text=True, timeout=20, check=False)
-            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-            result = json.loads(proc.stdout.strip().splitlines()[-1])
-            self.assertGreaterEqual(result["count"], 90)
-            self.assertEqual(result["errors"], [], "\n".join(result["errors"][:10]))
-        finally:
-            tmp_path.unlink(missing_ok=True)
+        result = self._run_js_driver(preamble + levels_src + "\n" + eng_src + "\n" + gen_src + "\n" + ex_src + "\n" + man_src + "\n" + driver)
+        self.assertGreaterEqual(result["count"], 450)
+        self.assertEqual(result["errors"], [], "\n".join(result["errors"][:15]))
 
-    @unittest.skipUnless(shutil.which("gjs"), "gjs runtime not available")
     def test_worked_examples_waits_for_speech_end(self) -> None:
         ex_src = (HOME_APP / "examples.js").read_text(encoding="utf-8")
         driver = r"""
@@ -501,7 +661,7 @@ class TestHomeApp(unittest.TestCase):
         // 1. Auto-play waits for onEnd rather than cutting off at 3200ms
         const calls = [];
         let stopCalls = 0;
-        WE.open("matchsticks", {
+        WE.open("matchsticks_move", {
           soundEnabled: true,
           speak: function (txt, el, onEnd) { calls.push({ txt: txt, onEnd: onEnd }); },
           stopSpeak: function () { stopCalls++; },
@@ -540,7 +700,7 @@ class TestHomeApp(unittest.TestCase):
         // 2. Pausing cancels pending timers, calls stopSpeak, and ignores stale onEnd
         const calls2 = [];
         let stops2 = 0;
-        WE.open("symmetry", {
+        WE.open("symmetry_v", {
           soundEnabled: true,
           speak: function (txt, el, onEnd) { calls2.push({ txt: txt, onEnd: onEnd }); },
           stopSpeak: function () { stops2++; },
@@ -558,7 +718,7 @@ class TestHomeApp(unittest.TestCase):
 
         // 3. Clicking speak button during auto-play cancels pending advance and resumes after replay onEnd
         const calls3 = [];
-        WE.open("robot", {
+        WE.open("robot_build", {
           soundEnabled: true,
           speak: function (txt, el, onEnd) { calls3.push({ txt: txt, onEnd: onEnd }); },
           stopSpeak: function () {},
@@ -598,16 +758,8 @@ class TestHomeApp(unittest.TestCase):
 
         print(JSON.stringify({ errors: errors }));
         """
-        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tmp:
-            tmp.write(driver)
-            tmp_path = Path(tmp.name)
-        try:
-            proc = subprocess.run(["gjs", str(tmp_path)], capture_output=True, text=True, timeout=20, check=False)
-            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-            result = json.loads(proc.stdout.strip().splitlines()[-1])
-            self.assertEqual(result["errors"], [], "\n".join(result["errors"]))
-        finally:
-            tmp_path.unlink(missing_ok=True)
+        result = self._run_js_driver(driver)
+        self.assertEqual(result["errors"], [], "\n".join(result["errors"]))
 
     def test_worker_and_d1_schema_valid(self) -> None:
         schema_path = ROOT / "migrations" / "0001_init.sql"
@@ -922,14 +1074,14 @@ class TestHomeApp(unittest.TestCase):
         try:
             for path in (
                 "/",
-                "/style.css?v=21",
-                "/levels_data.js?v=21",
-                "/audio_manifest.js?v=21",
-                "/engine.js?v=21",
-                "/generators.js?v=21",
-                "/rewards.js?v=21",
-                "/auth.js?v=21",
-                "/app.js?v=21",
+                "/style.css?v=22",
+                "/levels_data.js?v=22",
+                "/audio_manifest.js?v=22",
+                "/engine.js?v=22",
+                "/generators.js?v=22",
+                "/rewards.js?v=22",
+                "/auth.js?v=22",
+                "/app.js?v=22",
             ):
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)

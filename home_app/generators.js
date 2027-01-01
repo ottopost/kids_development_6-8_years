@@ -1265,23 +1265,832 @@
     return null;
   }
 
+  // -------------------------------------------------------------------
+  // 4b. CLEAN RESTRUCTURE, LARGE-GRID CUTS, OLYMPIAD & MATCHSTICK MATH
+  // -------------------------------------------------------------------
+  function edgeDiffMoves(a, b) {
+    const sa = new Set(a);
+    const sb = new Set(b);
+    let rem = 0;
+    let add = 0;
+    sa.forEach(function (e) { if (!sb.has(e)) rem++; });
+    sb.forEach(function (e) { if (!sa.has(e)) add++; });
+    return Math.max(add, rem);
+  }
+
+  function unionSqEdges(list) {
+    const s = new Set();
+    list.forEach(function (sq) { sqEdges(sq[0], sq[1], 1).forEach(function (e) { s.add(e); }); });
+    return Array.from(s).sort();
+  }
+
+  function unionTriEdges(list) {
+    const s = new Set();
+    list.forEach(function (t) { triEdges(t[0], t[1], t[2]).forEach(function (e) { s.add(e); }); });
+    return Array.from(s).sort();
+  }
+
+  function transformSqEdge(eid, fn) {
+    const parts = eid.split(":");
+    const orient = parts[0];
+    const xy = parts[1].split(",").map(Number);
+    const x = xy[0];
+    const y = xy[1];
+    const p1 = fn(x, y);
+    const p2 = orient === "h" ? fn(x + 1, y) : fn(x, y + 1);
+    if (p1[1] === p2[1]) {
+      return "h:" + Math.min(p1[0], p2[0]) + "," + p1[1];
+    }
+    return "v:" + p1[0] + "," + Math.min(p1[1], p2[1]);
+  }
+
+  function transformSqPattern(edges, transformFn, maxCols, maxRows) {
+    const out = edges.map(function (e) { return transformSqEdge(e, transformFn); });
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    out.forEach(function (eid) {
+      const parts = eid.split(":");
+      const o = parts[0];
+      const xy = parts[1].split(",").map(Number);
+      const x1 = xy[0], y1 = xy[1];
+      const x2 = o === "h" ? x1 + 1 : x1;
+      const y2 = o === "v" ? y1 + 1 : y1;
+      if (x1 < minX) minX = x1;
+      if (y1 < minY) minY = y1;
+      if (x2 > maxX) maxX = x2;
+      if (y2 > maxY) maxY = y2;
+    });
+    const w = maxX - minX;
+    const h = maxY - minY;
+    if (w > maxCols || h > maxRows) return null;
+    const dx = -minX;
+    const dy = -minY;
+    return {
+      edges: out.map(function (eid) {
+        const parts = eid.split(":");
+        const xy = parts[1].split(",").map(Number);
+        return parts[0] + ":" + (xy[0] + dx) + "," + (xy[1] + dy);
+      }).sort(),
+      dx: dx,
+      dy: dy,
+      w: w,
+      h: h,
+    };
+  }
+
+  function buildAllCupPatterns(cols, rows) {
+    // Classic 4-stick open scoop/cup: left wall v:0,0, bottom h:0,1, right wall v:1,0, handle h:1,1
+    // Inside pocket cell is (0, 0).
+    const baseEdges = ["v:0,0", "h:0,1", "v:1,0", "h:1,1"];
+    const baseInside = [0, 0];
+    const transforms = [
+      function (x, y) { return [x, y]; },
+      function (x, y) { return [-y, x]; },
+      function (x, y) { return [-x, -y]; },
+      function (x, y) { return [y, -x]; },
+      function (x, y) { return [-x, y]; },
+      function (x, y) { return [x, -y]; },
+      function (x, y) { return [y, x]; },
+      function (x, y) { return [-y, -x]; },
+    ];
+    const seen = new Set();
+    const patterns = [];
+    transforms.forEach(function (fn) {
+      const norm = transformSqPattern(baseEdges, fn, cols, rows);
+      if (!norm) return;
+      // Map pocket cell (0,0) center (0.5, 0.5) through the same transform + shift
+      const c = fn(baseInside[0] + 0.5, baseInside[1] + 0.5);
+      const icx = Math.floor(c[0] + norm.dx);
+      const icy = Math.floor(c[1] + norm.dy);
+      for (let sy = 0; sy <= rows - norm.h; sy++) {
+        for (let sx = 0; sx <= cols - norm.w; sx++) {
+          const shifted = norm.edges.map(function (eid) {
+            const parts = eid.split(":");
+            const xy = parts[1].split(",").map(Number);
+            return parts[0] + ":" + (xy[0] + sx) + "," + (xy[1] + sy);
+          }).sort();
+          const key = shifted.join("|");
+          if (seen.has(key)) continue;
+          seen.add(key);
+          patterns.push({ edges: shifted, inside: [icx + sx, icy + sy] });
+        }
+      }
+    });
+    return patterns;
+  }
+
+  function shiftSqEdges(edges, sx, sy) {
+    return edges.map(function (eid) {
+      const parts = eid.split(":");
+      const xy = parts[1].split(",").map(Number);
+      return parts[0] + ":" + (xy[0] + sx) + "," + (xy[1] + sy);
+    }).sort();
+  }
+
+  function shiftTriEdges(edges, dq, dr) {
+    return edges.map(function (eid) {
+      const parts = eid.split(":");
+      const qr = parts[1].split(",").map(Number);
+      return parts[0] + ":" + (qr[0] + dq) + "," + (qr[1] + dr);
+    }).sort();
+  }
+
+  const CLEAN_SQ_TEMPLATES = [
+    { minTier: 3, maxTier: 4, cols: 4, rows: 3, moveK: 2, initSq: [[0,0],[1,0],[2,0],[1,1]], rem: ["h:0,1","v:1,0"], add: ["h:0,2","v:0,1"], label: "T-Cluster" },
+    { minTier: 3, maxTier: 4, cols: 4, rows: 3, moveK: 2, initSq: [[0,0],[1,0],[1,1],[2,1]], rem: ["h:0,1","v:1,0"], add: ["h:0,2","v:0,1"], label: "Zigzag Cluster" },
+    { minTier: 3, maxTier: 4, cols: 4, rows: 3, moveK: 2, initSq: [[0,0],[1,0],[2,0],[0,1]], rem: ["h:0,1","v:1,0"], add: ["h:1,2","v:2,1"], label: "Corner Block" },
+    { minTier: 3, maxTier: 5, cols: 4, rows: 3, moveK: 2, initSq: [[1,0],[1,1],[2,1],[1,2]], rem: ["h:1,1","v:2,0"], add: ["h:2,0","v:3,0"], label: "Stem Cluster" },
+    { minTier: 4, maxTier: 5, cols: 4, rows: 3, moveK: 2, initSq: [[0,0],[1,0],[0,1],[1,1],[2,0]], rem: ["h:0,1","h:1,1"], add: ["h:2,2","v:3,1"], label: "P-Cluster" },
+  ];
+
+  const CLEAN_TRI_TEMPLATES = [
+    { minTier: 3, maxTier: 4, moveK: 2, initTri: [["u",1,0],["d",1,0],["u",2,0],["d",1,1]], rem: ["a:1,0","b:1,1"], add: ["a:1,2","b:2,1"], label: "Triangle Crown" },
+    { minTier: 3, maxTier: 4, moveK: 2, initTri: [["u",1,0],["d",1,0],["u",2,0],["d",1,1]], rem: ["a:0,1","c:0,0"], add: ["a:2,0","c:2,0"], label: "Triangle Crown Plus" },
+    { minTier: 3, maxTier: 5, moveK: 2, initTri: [["d",1,0],["u",2,0],["d",2,0],["u",2,1]], rem: ["a:1,1","c:1,1"], add: ["a:0,2","c:0,1"], label: "Diamond Cluster" },
+    { minTier: 3, maxTier: 5, moveK: 2, initTri: [["u",1,0],["d",1,0],["d",0,1],["u",1,1]], rem: ["a:0,1","b:0,1"], add: ["a:-1,2","c:-1,1"], label: "Slant Wing" },
+    { minTier: 4, maxTier: 5, moveK: 2, initTri: [["u",1,0],["d",1,0],["u",2,0],["d",2,0],["u",3,0]], rem: ["a:1,0","a:2,0"], add: ["b:0,1","c:0,1"], label: "Ridge Shift" },
+    { minTier: 4, maxTier: 5, moveK: 2, initTri: [["u",1,0],["d",1,0],["u",2,0],["d",2,0],["u",3,0]], rem: ["a:0,1","c:0,0"], add: ["b:1,1","c:1,1"], label: "Ridge Grow" },
+    { minTier: 4, maxTier: 5, moveK: 2, initTri: [["u",2,0],["d",1,1],["u",1,1],["d",2,1],["u",2,1]], rem: ["a:0,2","a:1,2"], add: ["a:0,1","b:0,1"], label: "Big Pyramid" },
+    { minTier: 4, maxTier: 5, moveK: 2, initTri: [["u",1,0],["d",1,0],["u",2,0],["d",0,1],["u",1,1],["d",1,1]], rem: ["a:0,1","a:1,0"], add: ["a:-1,2","c:-1,1"], label: "Hexagon Twist" },
+    { minTier: 5, maxTier: 5, moveK: 2, initTri: [["u",1,0],["d",1,0],["u",2,0],["d",1,1],["u",1,1]], rem: ["a:0,1","c:0,0"], add: ["a:1,2","b:2,1"], label: "Star Cluster" },
+  ];
+
+  function genCleanRestructureMatch(tier, gridMode) {
+    const eng = E();
+    const useTri = gridMode === "tri" ? true : (gridMode === "square" ? false : Math.random() < 0.55);
+
+    if (useTri) {
+      const pool = CLEAN_TRI_TEMPLATES.filter(function (t) { return tier >= t.minTier && tier <= t.maxTier; });
+      const tpl = pick(pool.length ? pool : CLEAN_TRI_TEMPLATES);
+      const initRaw = unionTriEdges(tpl.initTri);
+      const remSet = new Set(tpl.rem);
+      const solRaw = initRaw.filter(function (e) { return !remSet.has(e); }).concat(tpl.add).sort();
+      const baseValid = uniqueSorted(initRaw.concat(solRaw));
+      const validRaw = buildTriNeighborPool(new Set(baseValid), 5);
+      const dummy = { family: "matchsticks", grid_type: "tri", allow_diag: false, cols: 4, rows: 4, initial_edges: initRaw, valid_edges: validRaw, goal: {} };
+      const initInfo = eng.analyze(dummy, { edges: initRaw });
+      const solInfo = eng.analyze(dummy, { edges: solRaw });
+      const moveK = tpl.moveK;
+      if (initInfo.loose_sticks.length === 0 && solInfo.loose_sticks.length === 0 && initInfo.total_triangles !== solInfo.total_triangles) {
+        const triWord = solInfo.total_triangles === 1 ? "triangle" : "triangles";
+        const sWord = moveK === 1 ? "stick" : "sticks";
+        const lvl = {
+          id: uid("m_cln_t"),
+          procedural: true,
+          module: "matchsticks",
+          family: "matchsticks",
+          grid_type: "tri",
+          subtype: "clean",
+          allow_diag: false,
+          difficulty: tier,
+          title: tpl.label,
+          short_title: "🎲",
+          cols: 4,
+          rows: 4,
+          mode: "move",
+          initial_edges: initRaw,
+          valid_edges: validRaw,
+          goal: {
+            exact_stick_count: initRaw.length,
+            exact_total_triangles: solInfo.total_triangles,
+            max_loose_sticks: 0,
+            max_moves: moveK,
+          },
+          bot_role: "calm",
+          prompt_text: "Move " + moveK + " " + sWord + " to turn this into exactly " + solInfo.total_triangles + " " + triWord + " with 0 loose sticks!",
+          parent_why: "Clean-to-clean restructuring: zero dangling sticks give away the answer, so kids reason about shared walls!",
+          parent_questions: ["Which stick is doing double duty right now?", "Could moving 2 sticks create or hide a triangle?"],
+          parent_tip: "All sticks on this board are equal length — look for shared diagonal walls!",
+          solution: { edges: solRaw },
+        };
+        if (!eng.analyze(lvl, { edges: initRaw }).solved && eng.analyze(lvl, { edges: solRaw }).solved) {
+          return lvl;
+        }
+      }
+      return null;
+    }
+
+    const pool = CLEAN_SQ_TEMPLATES.filter(function (t) { return tier >= t.minTier && tier <= t.maxTier; });
+    const tpl = pick(pool.length ? pool : CLEAN_SQ_TEMPLATES);
+    let initEdges = unionSqEdges(tpl.initSq);
+    const remSet = new Set(tpl.rem);
+    let solEdges = initEdges.filter(function (e) { return !remSet.has(e); }).concat(tpl.add).sort();
+    // Apply random flip horizontally for visual variety
+    if (Math.random() < 0.5) {
+      const fx = function (x, y) { return [tpl.cols - x, y]; };
+      const fi = transformSqPattern(initEdges, fx, tpl.cols, tpl.rows);
+      const fs = transformSqPattern(solEdges, fx, tpl.cols, tpl.rows);
+      if (fi && fs && fi.edges.length === initEdges.length && fs.edges.length === solEdges.length) {
+        initEdges = fi.edges;
+        solEdges = fs.edges;
+      }
+    }
+    const dummy = { family: "matchsticks", grid_type: "square", allow_diag: false, cols: tpl.cols, rows: tpl.rows, initial_edges: initEdges, goal: {} };
+    const initInfo = eng.analyze(dummy, { edges: initEdges });
+    const solInfo = eng.analyze(dummy, { edges: solEdges });
+    const moveK = tpl.moveK;
+    if (initInfo.loose_sticks.length === 0 && solInfo.loose_sticks.length === 0 && initInfo.total_squares !== solInfo.total_squares) {
+      const sqWord = solInfo.total_squares === 1 ? "square" : "squares";
+      const sWord = moveK === 1 ? "stick" : "sticks";
+      const lvl = {
+        id: uid("m_cln_s"),
+        procedural: true,
+        module: "matchsticks",
+        family: "matchsticks",
+        grid_type: "square",
+        subtype: "clean",
+        allow_diag: false,
+        difficulty: tier,
+        title: tpl.label,
+        short_title: "🎲",
+        cols: tpl.cols,
+        rows: tpl.rows,
+        mode: "move",
+        initial_edges: initEdges,
+        goal: {
+          exact_stick_count: initEdges.length,
+          exact_total_squares: solInfo.total_squares,
+          max_loose_sticks: 0,
+          max_moves: moveK,
+        },
+        bot_role: "calm",
+        prompt_text: "Move " + moveK + " " + sWord + " to turn this into exactly " + solInfo.total_squares + " " + sqWord + " with 0 loose sticks!",
+        parent_why: "Clean-to-clean restructuring trains true foresight without loose-stick clues.",
+        parent_questions: ["Which square can we open up while keeping zero loose sticks?", "Watch the move counter — you only get " + moveK + " moves!"],
+        parent_tip: "Try moving a corner pair of sticks together to a new spot!",
+        solution: { edges: solEdges },
+      };
+      if (!eng.analyze(lvl, { edges: initEdges }).solved && eng.analyze(lvl, { edges: solEdges }).solved) {
+        return lvl;
+      }
+    }
+    return null;
+  }
+
+  function makeTriSizeEdges(apexQ, apexR, size) {
+    const tris = [];
+    for (let row = 0; row < size; row++) {
+      for (let k = 0; k <= row; k++) tris.push(["u", apexQ - row + k, apexR + row]);
+      for (let k = 0; k < row; k++) tris.push(["d", apexQ - row + k, apexR + row]);
+    }
+    return unionTriEdges(tris);
+  }
+
+  function makeHexWheelEdges(cq, cr) {
+    return unionTriEdges([
+      ["u", cq, cr - 1], ["d", cq, cr - 1], ["u", cq + 1, cr - 1],
+      ["d", cq - 1, cr], ["u", cq, cr], ["d", cq, cr],
+    ]);
+  }
+
+  function genLargeGridCutMatch(tier, gridMode) {
+    const eng = E();
+    const choices = [];
+    if (gridMode === "tri") {
+      if (tier <= 3) choices.push("tri2", "hex6");
+      else choices.push("tri3", "hex6");
+    } else if (gridMode === "diag") {
+      choices.push("diamond2x2");
+    } else if (gridMode === "square") {
+      choices.push(tier <= 3 ? "sq3x2" : "sq3x3");
+    } else {
+      if (tier <= 3) choices.push("sq3x2", "tri2", "hex6");
+      else choices.push("sq3x3", "tri3", "hex6", "diamond2x2");
+    }
+
+    const kind = pick(choices);
+    let baseEdges;
+    let gridType = "square";
+    let allowDiag = false;
+    let cols = 3;
+    let rows = 3;
+    let remRange;
+    if (kind === "sq3x2") {
+      baseEdges = eng.makeFullGridEdges(3, 2, false);
+      cols = 3; rows = 2;
+      remRange = [2, 3];
+    } else if (kind === "sq3x3") {
+      baseEdges = eng.makeFullGridEdges(3, 3, false);
+      cols = 3; rows = 3;
+      remRange = tier >= 5 ? [4, 6] : [3, 4];
+    } else if (kind === "tri2") {
+      baseEdges = makeTriSizeEdges(2, 0, 2);
+      gridType = "tri";
+      remRange = [2, 3];
+    } else if (kind === "tri3") {
+      baseEdges = makeTriSizeEdges(3, 0, 3);
+      gridType = "tri";
+      remRange = tier >= 5 ? [4, 6] : [3, 4];
+    } else if (kind === "hex6") {
+      baseEdges = makeHexWheelEdges(1, 1);
+      gridType = "tri";
+      remRange = tier >= 4 ? [3, 4] : [2, 3];
+    } else {
+      baseEdges = uniqueSorted(eng.makeFullGridEdges(2, 2, false).concat(["d2:0,0", "d1:1,0", "d1:0,1", "d2:1,1"]));
+      cols = 2; rows = 2; allowDiag = true;
+      remRange = tier >= 5 ? [3, 4] : [2, 3];
+    }
+
+    const dummy = {
+      family: "matchsticks", grid_type: gridType, allow_diag: allowDiag,
+      cols: cols, rows: rows, initial_edges: baseEdges, valid_edges: gridType === "tri" ? baseEdges : undefined, goal: {},
+    };
+    const baseInfo = eng.analyze(dummy, { edges: baseEdges });
+    const wantConstraint = tier >= 4 && kind !== "diamond2x2" && Math.random() < 0.55;
+
+    for (let attempt = 0; attempt < 220; attempt++) {
+      const remK = randInt(remRange[0], remRange[1]);
+      const rem = sample(baseEdges, remK);
+      const remSet = new Set(rem);
+      const kept = baseEdges.filter(function (e) { return !remSet.has(e); });
+      const info = eng.analyze(dummy, { edges: kept });
+      if (info.loose_sticks.length !== 0) continue;
+
+      const sWord = remK === 1 ? "stick" : "sticks";
+      const goal = {
+        exact_removed: remK,
+        no_additions: true,
+        max_loose_sticks: 0,
+      };
+      let prompt;
+      if (gridType === "tri") {
+        if (info.total_triangles < 1 || info.total_triangles >= baseInfo.total_triangles) continue;
+        if (info.total_triangles > 8) continue;
+        goal.exact_total_triangles = info.total_triangles;
+        const triWord = info.total_triangles === 1 ? "triangle" : "triangles";
+        const hasBig = info.triangles.some(function (t) { return t.size >= 2; });
+        if (wantConstraint && hasBig) {
+          goal.min_big_triangles = 1;
+          prompt = "Remove " + remK + " " + sWord + " to leave exactly " + info.total_triangles + " " + triWord + ", including a big one, with 0 loose sticks!";
+        } else {
+          prompt = "Remove " + remK + " " + sWord + " so you keep exactly " + info.total_triangles + " " + triWord + " and 0 loose sticks!";
+        }
+      } else if (kind === "diamond2x2") {
+        if (info.total_squares < 1 || info.total_triangles < 1) continue;
+        if (info.total_squares === baseInfo.total_squares && info.total_triangles === baseInfo.total_triangles) continue;
+        if (info.total_squares > 7) continue;
+        goal.exact_total_squares = info.total_squares;
+        const sqWord = info.total_squares === 1 ? "square" : "squares";
+        prompt = "Remove " + remK + " " + sWord + " so you keep exactly " + info.total_squares + " " + sqWord + " and 0 loose sticks!";
+      } else {
+        if (info.total_squares < 1 || info.total_squares >= baseInfo.total_squares) continue;
+        if (info.total_squares > 7) continue;
+        goal.exact_total_squares = info.total_squares;
+        const sqWord = info.total_squares === 1 ? "square" : "squares";
+        const allUnit = info.squares.every(function (s) { return s.size === 1; });
+        const hasBig = info.squares.some(function (s) { return s.size >= 2; });
+        if (wantConstraint && allUnit && info.total_squares >= 2) {
+          goal.required_square_size = 1;
+          prompt = "Remove " + remK + " " + sWord + " to leave exactly " + info.total_squares + " equal-size squares and 0 loose sticks!";
+        } else if (wantConstraint && hasBig) {
+          goal.min_big_squares = 1;
+          prompt = "Remove " + remK + " " + sWord + " to leave exactly " + info.total_squares + " " + sqWord + ", including a big one, with 0 loose sticks!";
+        } else {
+          prompt = "Remove " + remK + " " + sWord + " so you keep exactly " + info.total_squares + " " + sqWord + " and 0 loose sticks!";
+        }
+      }
+
+      const lvl = {
+        id: uid("m_cut"),
+        procedural: true,
+        module: "matchsticks",
+        family: "matchsticks",
+        grid_type: gridType,
+        subtype: "large_cut",
+        allow_diag: allowDiag,
+        difficulty: tier,
+        title: "Master Cut (-" + remK + ")",
+        short_title: "🎲",
+        cols: cols,
+        rows: rows,
+        mode: "remove",
+        max_removes: remK,
+        initial_edges: baseEdges,
+        valid_edges: gridType === "tri" ? baseEdges : undefined,
+        goal: goal,
+        bot_role: "calm",
+        prompt_text: prompt,
+        parent_why: "Multi-stick removal on big grids forces kids to spot nested large squares and triangles!",
+        parent_questions: ["Which stick sits inside two shapes at once?", "Remember to count the giant outer shape too!"],
+        parent_tip: "Tap a stick to remove it; tap a dotted blue slot to put it back.",
+        solution: { edges: kept },
+      };
+      if (!eng.analyze(lvl, { edges: baseEdges }).solved && eng.analyze(lvl, { edges: kept }).solved) {
+        return lvl;
+      }
+    }
+    return null;
+  }
+
+  let CACHED_CUP_PATTERNS_4X4 = null;
+  function getCupPatterns4x4() {
+    if (!CACHED_CUP_PATTERNS_4X4) CACHED_CUP_PATTERNS_4X4 = buildAllCupPatterns(4, 4);
+    return CACHED_CUP_PATTERNS_4X4;
+  }
+
+  function genOlympiadMatch(tier) {
+    const eng = E();
+    const kinds = tier <= 3
+      ? ["cup_star", "tri_star", "trap3_flip", "sq_L3_flip"]
+      : ["cup_star", "tri_star", "trap3_flip", "trap5_flip", "fish_flip", "sq_L3_flip", "sq_T4_flip"];
+    const kind = pick(kinds);
+
+    if (kind === "cup_star") {
+      const patterns = getCupPatterns4x4();
+      // Base cup at (1,1) with star at (1,1), solvable in 2 moves by shifting right to (2,1)
+      let initEdges = ["v:1,1", "h:1,2", "v:2,1", "h:2,2"].sort();
+      let solEdges = ["v:2,1", "h:2,2", "v:3,1", "h:3,2"].sort();
+      let starCell = [1, 1];
+      // Randomize by one of 4 rotations around (2, 2)
+      const rotN = randInt(0, 3);
+      if (rotN > 0) {
+        const rotFn = function (x, y) {
+          let cx = x - 2, cy = y - 2;
+          for (let r = 0; r < rotN; r++) { const t = cx; cx = -cy; cy = t; }
+          return [cx + 2, cy + 2];
+        };
+        initEdges = initEdges.map(function (e) { return transformSqEdge(e, rotFn); }).sort();
+        solEdges = solEdges.map(function (e) { return transformSqEdge(e, rotFn); }).sort();
+        const sc = rotFn(starCell[0] + 0.5, starCell[1] + 0.5);
+        starCell = [Math.floor(sc[0]), Math.floor(sc[1])];
+      }
+      const lvl = {
+        id: uid("m_oly_cup"),
+        procedural: true,
+        module: "matchsticks",
+        family: "matchsticks",
+        grid_type: "square",
+        subtype: "olympiad",
+        allow_diag: false,
+        difficulty: Math.max(3, tier),
+        title: "Free the Star!",
+        short_title: "🎲",
+        cols: 4,
+        rows: 4,
+        mode: "move",
+        initial_edges: initEdges,
+        star_cell: starCell,
+        cup_patterns: patterns,
+        goal: {
+          exact_stick_count: 4,
+          max_moves: 2,
+          free_star: true,
+        },
+        bot_role: "calm",
+        prompt_text: "Move 2 sticks so the exact same cup shape stays, and the star is outside!",
+        parent_why: "Classic Olympiad insight puzzle: slide or rebuild the exact cup somewhere else instead of erasing it!",
+        parent_questions: ["Which two sticks stay right where they are?", "Can the cup turn sideways so the star sits outside?"],
+        parent_tip: "The cup can face any direction — up, down, left, or right!",
+        solution: { edges: solEdges },
+      };
+      if (!eng.analyze(lvl, { edges: initEdges }).solved && eng.analyze(lvl, { edges: solEdges }).solved) {
+        return lvl;
+      }
+    }
+
+    if (kind === "tri_star") {
+      const initEdges = unionTriEdges([["u", 1, 1], ["d", 1, 1]]);
+      const solEdges = unionTriEdges([["d", 1, 1], ["u", 2, 1]]);
+      const validEdges = buildTriNeighborPool(new Set(uniqueSorted(initEdges.concat(solEdges))), 6);
+      const lvl = {
+        id: uid("m_oly_ts"),
+        procedural: true,
+        module: "matchsticks",
+        family: "matchsticks",
+        grid_type: "tri",
+        subtype: "olympiad",
+        allow_diag: false,
+        difficulty: Math.max(3, tier),
+        title: "Free the Star (▲)",
+        short_title: "🎲",
+        cols: 4,
+        rows: 4,
+        mode: "move",
+        initial_edges: initEdges,
+        valid_edges: validEdges,
+        star_cell: { kind: "u", q: 1, r: 1 },
+        goal: {
+          exact_stick_count: initEdges.length,
+          exact_total_triangles: 2,
+          max_loose_sticks: 0,
+          max_moves: 2,
+          free_star: true,
+        },
+        bot_role: "calm",
+        prompt_text: "Move 2 sticks so 2 clean triangles stay, and the star is outside!",
+        parent_why: "Teaches keeping a shared wall fixed while moving the other triangle around the star.",
+        parent_questions: ["Which triangle holds the star right now?", "Can you rebuild it on another side of the empty triangle?"],
+        parent_tip: "Leave the bottom triangle untouched and swing the top triangle to the right!",
+        solution: { edges: solEdges },
+      };
+      if (!eng.analyze(lvl, { edges: initEdges }).solved && eng.analyze(lvl, { edges: solEdges }).solved) {
+        return lvl;
+      }
+    }
+
+    if (kind === "trap3_flip" || kind === "trap5_flip" || kind === "fish_flip") {
+      let initTri;
+      let solTri;
+      let flipLabel;
+      let title;
+      if (kind === "trap3_flip") {
+        initTri = [["u", 1, 0], ["d", 1, 0], ["u", 2, 0]];
+        solTri = [["d", 0, 0], ["u", 1, 0], ["d", 1, 0]];
+        flipLabel = "Goal: Flip Upside Down ↓";
+        title = "Flip the Boat";
+      } else if (kind === "trap5_flip") {
+        initTri = [["u", 1, 0], ["d", 1, 0], ["u", 2, 0], ["d", 2, 0], ["u", 3, 0]];
+        solTri = [["d", 0, 0], ["u", 1, 0], ["d", 1, 0], ["u", 2, 0], ["d", 2, 0]];
+        flipLabel = "Goal: Flip Upside Down ↓";
+        title = "Flip the Bridge";
+      } else {
+        initTri = [["u", 2, 0], ["d", 1, 1], ["u", 1, 1], ["d", 2, 1], ["u", 2, 1]];
+        solTri = [["d", 1, 1], ["u", 2, 1], ["d", 2, 1], ["u", 1, 1], ["d", 1, 2]];
+        flipLabel = "Goal: Flip Upside Down ↓";
+        title = "Flip the Crown";
+      }
+      const initEdges = unionTriEdges(initTri);
+      const solEdges = unionTriEdges(solTri);
+      const validEdges = buildTriNeighborPool(new Set(uniqueSorted(initEdges.concat(solEdges))), 6);
+      const targetSets = [];
+      for (let dq = -1; dq <= 1; dq++) {
+        for (let dr = -1; dr <= 1; dr++) {
+          const sh = shiftTriEdges(solEdges, dq, dr);
+          if (sh.every(function (e) { return validEdges.indexOf(e) >= 0; })) {
+            targetSets.push(sh);
+          }
+        }
+      }
+      const moveK = edgeDiffMoves(initEdges, solEdges);
+      const lvl = {
+        id: uid("m_oly_ft"),
+        procedural: true,
+        module: "matchsticks",
+        family: "matchsticks",
+        grid_type: "tri",
+        subtype: "olympiad",
+        allow_diag: false,
+        difficulty: Math.max(3, tier),
+        title: title,
+        short_title: "🎲",
+        cols: 4,
+        rows: 4,
+        mode: "move",
+        flip_label: flipLabel,
+        initial_edges: initEdges,
+        valid_edges: validEdges,
+        target_edge_sets: targetSets,
+        goal: {
+          exact_stick_count: initEdges.length,
+          max_moves: moveK,
+          flip_target: true,
+        },
+        bot_role: "calm",
+        prompt_text: "Move " + moveK + " sticks to flip this shape upside down!",
+        parent_why: "Mental reflection meets economy of moves — spot the overlapping middle before touching any stick!",
+        parent_questions: ["Which middle triangles stay in the exact same place when it flips?", "Only the outer tips need to move!"],
+        parent_tip: "Think of laying the flipped shape right on top of the current one!",
+        solution: { edges: solEdges },
+      };
+      if (!eng.analyze(lvl, { edges: initEdges }).solved && eng.analyze(lvl, { edges: solEdges }).solved) {
+        return lvl;
+      }
+    }
+
+    // Square Flip: L3 (2 moves) or T4 (3 moves)
+    const isT4 = kind === "sq_T4_flip" || tier >= 4;
+    const cols = 4;
+    const rows = 4;
+    const initSq = isT4 ? [[1, 1], [0, 2], [1, 2], [2, 2]] : [[1, 1], [1, 2], [2, 2]];
+    const solSq = isT4 ? [[0, 2], [1, 2], [2, 2], [1, 3]] : [[1, 1], [2, 1], [1, 2]];
+    const initEdges = unionSqEdges(initSq);
+    const solEdges = unionSqEdges(solSq);
+    const targetSets = [];
+    for (let sx = -1; sx <= 1; sx++) {
+      for (let sy = -1; sy <= 1; sy++) {
+        const sh = shiftSqEdges(solEdges, sx, sy);
+        const okBounds = sh.every(function (eid) {
+          const parts = eid.split(":");
+          const o = parts[0];
+          const xy = parts[1].split(",").map(Number);
+          return xy[0] >= 0 && xy[1] >= 0 && (o === "h" ? (xy[0] < cols && xy[1] <= rows) : (xy[0] <= cols && xy[1] < rows));
+        });
+        if (okBounds) targetSets.push(sh);
+      }
+    }
+    const moveK = edgeDiffMoves(initEdges, solEdges);
+    const lvl = {
+      id: uid("m_oly_fs"),
+      procedural: true,
+      module: "matchsticks",
+      family: "matchsticks",
+      grid_type: "square",
+      subtype: "olympiad",
+      allow_diag: false,
+      difficulty: Math.max(3, tier),
+      title: isT4 ? "Flip the T-Shape" : "Flip the L-Shape",
+      short_title: "🎲",
+      cols: cols,
+      rows: rows,
+      mode: "move",
+      flip_label: "Goal: Flip Upside Down ↓",
+      initial_edges: initEdges,
+      target_edge_sets: targetSets,
+      goal: {
+        exact_stick_count: initEdges.length,
+        max_moves: moveK,
+        flip_target: true,
+      },
+      bot_role: "calm",
+      prompt_text: "Move " + moveK + " sticks to flip this shape upside down!",
+      parent_why: "Superimposing a flipped shape onto the original reveals which sticks stay completely still.",
+      parent_questions: ["Which squares stay in the exact same spot?", "Which sticks make the pointing tip?"],
+      parent_tip: "Don't rebuild the whole shape — keep the shared base right where it sits!",
+      solution: { edges: solEdges },
+    };
+    return (!eng.analyze(lvl, { edges: initEdges }).solved && eng.analyze(lvl, { edges: solEdges }).solved) ? lvl : null;
+  }
+
+  let MATH_POOL_CACHE = null;
+  function getMathPool() {
+    if (MATH_POOL_CACHE) return MATH_POOL_CACHE;
+    const eng = E();
+    function buildEqEdges(a, op, b, c) {
+      const out = [];
+      eng.SEG_DIGITS[a].forEach(function (s) { out.push("d0:" + s); });
+      out.push("op:h");
+      if (op === "+") out.push("op:v");
+      eng.SEG_DIGITS[b].forEach(function (s) { out.push("d1:" + s); });
+      eng.SEG_DIGITS[c].forEach(function (s) { out.push("d2:" + s); });
+      return out.sort();
+    }
+    function diff(a, b) {
+      const sa = new Set(a);
+      const sb = new Set(b);
+      const rem = [];
+      const add = [];
+      sa.forEach(function (e) { if (!sb.has(e)) rem.push(e); });
+      sb.forEach(function (e) { if (!sa.has(e)) add.push(e); });
+      return { rem: rem, add: add };
+    }
+    const allTrue = [];
+    const allFalse = [];
+    ["+", "-"].forEach(function (op) {
+      for (let a = 0; a <= 9; a++) {
+        for (let b = 0; b <= 9; b++) {
+          for (let c = 0; c <= 9; c++) {
+            const ok = op === "+" ? (a + b === c) : (a - b === c);
+            const edges = buildEqEdges(a, op, b, c);
+            if (ok) allTrue.push({ a: a, op: op, b: b, c: c, edges: edges });
+            else allFalse.push({ a: a, op: op, b: b, c: c, edges: edges });
+          }
+        }
+      }
+    });
+    const b1Same = [];
+    const b1Cross = [];
+    const b1Rem = [];
+    const b2Move = [];
+    for (let i = 0; i < allFalse.length; i++) {
+      const f = allFalse[i];
+      let has1Same = false;
+      let has1Cross = false;
+      let sol1Same = null;
+      let sol1Cross = null;
+      let solRem = null;
+      for (let j = 0; j < allTrue.length; j++) {
+        const t = allTrue[j];
+        const d = diff(f.edges, t.edges);
+        if (d.rem.length === 1 && d.add.length === 1) {
+          const g1 = d.rem[0].split(":")[0];
+          const g2 = d.add[0].split(":")[0];
+          if (g1 === g2) { has1Same = true; if (!sol1Same) sol1Same = t; }
+          else { has1Cross = true; if (!sol1Cross) sol1Cross = t; }
+        } else if (d.rem.length === 1 && d.add.length === 0) {
+          if (!solRem) solRem = t;
+        }
+      }
+      if (has1Cross) b1Cross.push({ init: f, sol: sol1Cross, mode: "move", moves: 1 });
+      else if (has1Same) b1Same.push({ init: f, sol: sol1Same, mode: "move", moves: 1 });
+      else if (solRem) b1Rem.push({ init: f, sol: solRem, mode: "remove", moves: 1 });
+      else {
+        for (let j = 0; j < allTrue.length; j++) {
+          const t = allTrue[j];
+          const d = diff(f.edges, t.edges);
+          if (d.rem.length === 2 && d.add.length === 2) {
+            b2Move.push({ init: f, sol: t, mode: "move", moves: 2 });
+            break;
+          }
+        }
+      }
+    }
+    MATH_POOL_CACHE = { b1Same: b1Same, b1Cross: b1Cross, b1Rem: b1Rem, b2Move: b2Move };
+    return MATH_POOL_CACHE;
+  }
+
+  function genMathMatch(tier) {
+    const eng = E();
+    const pool = getMathPool();
+    let entry;
+    if (tier <= 2) {
+      entry = pick(pool.b1Same);
+    } else if (tier === 3) {
+      entry = Math.random() < 0.72 ? pick(pool.b1Cross) : pick(pool.b1Rem);
+    } else if (tier === 4) {
+      entry = Math.random() < 0.65 ? pick(pool.b1Cross) : pick(pool.b1Rem);
+    } else {
+      entry = pick(pool.b2Move);
+    }
+    if (!entry) return null;
+
+    const isRem = entry.mode === "remove";
+    const moveK = entry.moves;
+    const goal = isRem
+      ? { exact_removed: 1, no_additions: true }
+      : { exact_stick_count: entry.init.edges.length, max_moves: moveK };
+    const prompt = isRem
+      ? "Remove 1 stick to make the math equation true!"
+      : ("Move " + moveK + " " + (moveK === 1 ? "stick" : "sticks") + " to make the math equation true!");
+    const lvl = {
+      id: uid("m_math"),
+      procedural: true,
+      module: "matchsticks",
+      family: "matchsticks",
+      grid_type: "equation",
+      subtype: "math",
+      allow_diag: false,
+      difficulty: tier,
+      title: entry.init.a + " " + entry.init.op + " " + entry.init.b + " = " + entry.init.c + " ?",
+      short_title: "🎲",
+      cols: 4,
+      rows: 2,
+      mode: entry.mode,
+      max_removes: isRem ? 1 : undefined,
+      initial_edges: entry.init.edges.slice(),
+      goal: goal,
+      bot_role: "calm",
+      prompt_text: prompt,
+      parent_why: "Matchstick arithmetic blends number sense with spatial shape-shifting on 7-segment digits!",
+      parent_questions: ["Try borrowing one stick from the + sign to make a minus!", "Which digits look almost identical, like 6, 8, and 9?"],
+      parent_tip: "Drag a stick from any digit or + sign onto a dotted slot!",
+      solution: { edges: entry.sol.edges.slice() },
+    };
+    if (!eng.analyze(lvl, { edges: entry.init.edges }).solved && eng.analyze(lvl, { edges: entry.sol.edges }).solved) {
+      return lvl;
+    }
+    return null;
+  }
+
   function generateMatchsticks(opts) {
     const o = opts || {};
     const tier = Math.max(1, Math.min(5, Number(o.tier) || 1));
     const gMode = o.gridMode || "auto";
 
-    for (let attempt = 0; attempt < 15; attempt++) {
-      let mode = gMode;
-      if (mode === "auto") {
-        const r = Math.random();
-        if (r < 0.42) mode = "square";
-        else if (r < 0.72) mode = "tri";
-        else mode = "diag";
-      }
+    for (let attempt = 0; attempt < 24; attempt++) {
       let lvl = null;
-      if (mode === "square") lvl = genSquareMatch(tier);
-      else if (mode === "tri") lvl = genTriMatch(tier);
-      else lvl = genDiagMatch(tier);
+      if (gMode === "olympiad") {
+        lvl = genOlympiadMatch(tier);
+      } else if (gMode === "math") {
+        lvl = genMathMatch(tier);
+      } else if (gMode === "square") {
+        if (tier >= 4 && Math.random() < 0.5) lvl = genLargeGridCutMatch(tier, "square");
+        else if (tier >= 3 && Math.random() < 0.55) lvl = genCleanRestructureMatch(tier, "square");
+        else lvl = genSquareMatch(tier);
+      } else if (gMode === "tri") {
+        if (tier >= 4 && Math.random() < 0.45) lvl = genLargeGridCutMatch(tier, "tri");
+        else if (tier >= 3 && Math.random() < 0.55) lvl = genCleanRestructureMatch(tier, "tri");
+        else lvl = genTriMatch(tier);
+      } else if (gMode === "diag") {
+        if (tier >= 4 && Math.random() < 0.55) lvl = genLargeGridCutMatch(tier, "diag");
+        else lvl = genDiagMatch(tier);
+      } else {
+        // Tiered Mix ladder: shifts old simple puzzles down to T1-T2, introduces 4 new modes across T2-T5
+        const r = Math.random();
+        if (tier === 1) {
+          if (r < 0.45) lvl = genSquareMatch(1);
+          else if (r < 0.75) lvl = genTriMatch(1);
+          else lvl = genDiagMatch(1);
+        } else if (tier === 2) {
+          if (r < 0.30) lvl = genSquareMatch(2);
+          else if (r < 0.55) lvl = genTriMatch(2);
+          else if (r < 0.75) lvl = genDiagMatch(2);
+          else lvl = genMathMatch(2);
+        } else if (tier === 3) {
+          if (r < 0.28) lvl = genCleanRestructureMatch(3, "auto");
+          else if (r < 0.52) lvl = genLargeGridCutMatch(3, "auto");
+          else if (r < 0.76) lvl = genMathMatch(3);
+          else lvl = genOlympiadMatch(3);
+        } else if (tier === 4) {
+          if (r < 0.25) lvl = genCleanRestructureMatch(4, "auto");
+          else if (r < 0.52) lvl = genLargeGridCutMatch(4, "auto");
+          else if (r < 0.76) lvl = genOlympiadMatch(4);
+          else lvl = genMathMatch(4);
+        } else {
+          if (r < 0.22) lvl = genCleanRestructureMatch(5, "auto");
+          else if (r < 0.48) lvl = genLargeGridCutMatch(5, "auto");
+          else if (r < 0.72) lvl = genOlympiadMatch(5);
+          else lvl = genMathMatch(5);
+        }
+      }
       if (lvl) return lvl;
     }
 
@@ -1577,8 +2386,44 @@
     const baseCells = baseRot.cells;
     const useAnchor = tier <= 3;
     const baseAnchor = useAnchor ? (baseRot.anchor || baseCells[0]) : null;
-    const times = tier === 1 ? 1 : (tier === 2 ? pick([1, 3]) : pick([1, 2, 3]));
-    const angleDeg = times * 90;
+
+    const CLOCK_TURNS = {
+      1: [
+        { dir: "cw", hour: 3, cwSteps: 1, animDeg: 90 },
+        { dir: "ccw", hour: 9, cwSteps: 3, animDeg: -90 },
+      ],
+      2: [
+        { dir: "cw", hour: 3, cwSteps: 1, animDeg: 90 },
+        { dir: "ccw", hour: 9, cwSteps: 3, animDeg: -90 },
+        { dir: "cw", hour: 6, cwSteps: 2, animDeg: 180 },
+        { dir: "ccw", hour: 6, cwSteps: 2, animDeg: -180 },
+      ],
+      3: [
+        { dir: "cw", hour: 3, cwSteps: 1, animDeg: 90 },
+        { dir: "ccw", hour: 9, cwSteps: 3, animDeg: -90 },
+        { dir: "cw", hour: 6, cwSteps: 2, animDeg: 180 },
+        { dir: "ccw", hour: 6, cwSteps: 2, animDeg: -180 },
+        { dir: "cw", hour: 9, cwSteps: 3, animDeg: 270 },
+      ],
+      4: [
+        { dir: "cw", hour: 3, cwSteps: 1, animDeg: 90 },
+        { dir: "ccw", hour: 9, cwSteps: 3, animDeg: -90 },
+        { dir: "cw", hour: 6, cwSteps: 2, animDeg: 180 },
+        { dir: "ccw", hour: 6, cwSteps: 2, animDeg: -180 },
+        { dir: "cw", hour: 9, cwSteps: 3, animDeg: 270 },
+        { dir: "ccw", hour: 3, cwSteps: 1, animDeg: -270 },
+      ],
+      5: [
+        { dir: "cw", hour: 3, cwSteps: 1, animDeg: 90 },
+        { dir: "ccw", hour: 9, cwSteps: 3, animDeg: -90 },
+        { dir: "cw", hour: 6, cwSteps: 2, animDeg: 180 },
+        { dir: "ccw", hour: 6, cwSteps: 2, animDeg: -180 },
+        { dir: "cw", hour: 9, cwSteps: 3, animDeg: 270 },
+        { dir: "ccw", hour: 3, cwSteps: 1, animDeg: -270 },
+      ],
+    };
+    const chosen = pick(CLOCK_TURNS[tier] || CLOCK_TURNS[1]);
+    const times = chosen.cwSteps;
     const numOptions = tier <= 2 ? 3 : 4;
 
     const correctRot = eng.rotatePointWithCellsCW(baseCells, baseAnchor, times);
@@ -1619,7 +2464,7 @@
     const cleanOptions = shuffled.map(function (o) {
       return { id: o.id, cells: o.cells, anchor: o.anchor, is_correct: o.is_correct, kind: o.kind };
     });
-    const phrase = angleDeg === 90 ? "a quarter-turn (90°)" : (angleDeg === 180 ? "a half-turn upside down (180°)" : "a 270° clockwise turn");
+    const dirWord = chosen.dir === "cw" ? "clockwise" : "counter-clockwise";
 
     return {
       id: uid("sp_rot"),
@@ -1632,19 +2477,22 @@
       short_title: "🎲",
       base_cells: baseCells,
       anchor_cell: baseAnchor,
-      angle_deg: angleDeg,
+      turn_dir: chosen.dir,
+      target_hour: chosen.hour,
+      cw_steps: chosen.cwSteps,
+      anim_deg: chosen.animDeg,
       options: cleanOptions,
       bot_wrong_id: isClumsy && botObj ? botObj.id : null,
-      title: isClumsy ? "Catch Bot's Mirror Trick!" : "Turn It " + angleDeg + "° Right",
+      title: isClumsy ? "Catch Bot's Flip Trick!" : ("Clock Turn: 12 → " + chosen.hour),
       prompt_text: isClumsy
-        ? "Clumsy Bot picked a flipped mirror instead of turning " + phrase + " clockwise! Find the true rotated match."
-        : "Spin the blue shape " + phrase + " clockwise. Which one matches without flipping it?",
-      parent_why: "Mental rotation vs. mirror reflection (Uttal et al., 2013: g = 0.47).",
+        ? "Clumsy Bot flipped the shape instead of turning it " + dirWord + " from 12 to " + chosen.hour + "! Find the true match."
+        : "Turn the blue shape " + dirWord + " from 12 to " + chosen.hour + "! Which one matches without flipping it?",
+      parent_why: "Clock-face rotation builds mental turning without abstract degrees (Uttal et al., 2013: g = 0.47).",
       parent_questions: [
-        "Notice which way the bumpy tip points before turning — where should it point after?",
-        "Why does Clumsy Bot's choice look flipped instead of turned?",
+        "Trace the arrow along the clock rim from 12 to " + chosen.hour + " — which way does the bump point now?",
+        "Notice that turning left to 9 lands on the exact same spot as turning right all the way around to 9!",
       ],
-      parent_tip: "Tilting your head or gently turning the tablet proves the answer right after guessing!",
+      parent_tip: "Point a finger at 12 on the clock dial and sweep it along the arrow to " + chosen.hour + "!",
       solution: { picked_id: cleanOptions.find(function (o) { return o.is_correct; }).id },
     };
   }
@@ -1688,7 +2536,7 @@
   function genSpatialCubes(tier) {
     const eng = E();
     const isClumsy = Math.random() < (0.30 + tier * 0.04);
-    const subkind = tier <= 2 ? "count" : (tier === 3 ? (Math.random() < 0.35 ? "count" : "blueprint") : "blueprint");
+    const subkind = tier <= 2 ? "count" : (tier === 3 ? (Math.random() < 0.35 ? "count" : "blueprint") : (tier === 4 && Math.random() < 0.2 ? "count" : "blueprint"));
 
     if (subkind === "count") {
       const gs = tier === 1 ? 2 : 3;
@@ -1760,8 +2608,8 @@
       proj_rows: proj.rows,
       title: vLabel + " Shadow Map",
       prompt_text: view === "top"
-        ? "Imagine looking straight down from a helicopter! Paint every square that has at least one block."
-        : "Look straight from the " + vLabel.toUpperCase() + " arrow! Paint the flat silhouette shadow you would see.",
+        ? "Imagine looking straight down from the helicopter! Paint every square that has at least one block."
+        : "Look straight along the big " + vLabel.toUpperCase() + " arrow! Match the green and orange dots to paint the flat shadow.",
       parent_why: "Orthographic 3D-to-2D projection builds blueprint reading and spatial geometry.",
       parent_questions: [
         "If two stacks line up behind each other, do you see the tallest one?",
@@ -1868,11 +2716,14 @@
     }
     if (mode === "polyomino") return genSpatialPolyomino(tier);
     if (mode === "rotation") return genSpatialRotation(tier);
-    // 3D progressive track: 1-2* Counting, 3* Top Shadow/Count, 4* Front/Side/Nets, 5* Nets/Front/Side
-    if (tier <= 2) return genSpatialCubes(tier);
-    if (tier === 3) return genSpatialCubes(tier);
-    if (tier === 4) return Math.random() < 0.5 ? genSpatialCubes(tier) : genSpatialNets(tier);
-    return Math.random() < 0.65 ? genSpatialNets(tier) : genSpatialCubes(tier);
+    if (mode === "nets") {
+      const nlvl = genSpatialNets(tier);
+      nlvl.bonus_age = "8+";
+      return nlvl;
+    }
+    // 3D progressive track (Cube Nets isolated to mode === "nets"):
+    // 1-2* Counting, 3* Counting/Top Shadow, 4-5* Front/Side/Top Shadow Maps
+    return genSpatialCubes(tier);
   }
 
   // -------------------------------------------------------------------

@@ -37,30 +37,30 @@ DEFAULT_ROOT = Path(__file__).resolve().parent
 
 VOICE_MAP: dict[str, dict[str, dict[str, Any]]] = {
     "en": {
-        "owl": {"kokoro": "af_heart", "speed": 0.92, "label": "Owl (Warm)"},
-        "clumsy": {"kokoro": "am_puck", "speed": 0.98, "label": "Clumsy Bot (Playful)"},
-        "clear": {"kokoro": "af_bella", "speed": 0.82, "label": "Clear Reader (Slow)"},
+        "owl": {"kokoro": "af_heart", "speed": 0.82, "label": "Owl (Warm)"},
+        "clumsy": {"kokoro": "am_puck", "speed": 0.85, "label": "Clumsy Bot (Playful)"},
+        "clear": {"kokoro": "af_bella", "speed": 0.76, "label": "Clear Reader (Slow)"},
     },
     "ru": {
         "owl": {
             "kokoro_ru": "sveta",
             "silero": "xenia",
             "piper": "ru_RU-irina-medium.onnx",
-            "speed": 0.95,
+            "speed": 0.85,
             "label": "Сова (Света, студийный)",
         },
         "clumsy": {
             "kokoro_ru": "dima",
             "silero": "aidar",
             "piper": "ru_RU-dmitri-medium.onnx",
-            "speed": 1.0,
+            "speed": 0.90,
             "label": "Неуклюжий бот (Дима, студийный)",
         },
         "clear": {
             "kokoro_ru": "masha",
             "silero": "baya",
             "piper": "ru_RU-irina-medium.onnx",
-            "speed": 0.88,
+            "speed": 0.80,
             "label": "Диктор (Маша, чётко)",
         },
     },

@@ -42,7 +42,60 @@
     return edges.sort();
   }
 
+  const SEG_NAMES = ["t", "tl", "tr", "m", "bl", "br", "b"];
+  const SEG_DIGITS = {
+    0: ["t", "tl", "tr", "bl", "br", "b"],
+    1: ["tr", "br"],
+    2: ["t", "tr", "m", "bl", "b"],
+    3: ["t", "tr", "m", "br", "b"],
+    4: ["tl", "tr", "m", "br"],
+    5: ["t", "tl", "m", "br", "b"],
+    6: ["t", "tl", "m", "bl", "br", "b"],
+    7: ["t", "tr", "br"],
+    8: ["t", "tl", "tr", "m", "bl", "br", "b"],
+    9: ["t", "tl", "tr", "m", "br", "b"],
+  };
+  const SEG_MASK_TO_DIGIT = {};
+  Object.keys(SEG_DIGITS).forEach(function (d) {
+    SEG_MASK_TO_DIGIT[SEG_DIGITS[d].slice().sort().join(",")] = Number(d);
+  });
+
+  function makeEquationValidEdges() {
+    const out = [];
+    ["d0", "d1", "d2"].forEach(function (slot) {
+      SEG_NAMES.forEach(function (seg) { out.push(slot + ":" + seg); });
+    });
+    out.push("op:h");
+    out.push("op:v");
+    return out.sort();
+  }
+
+  function decodeEquationEdges(edges) {
+    const set = new Set(edges || []);
+    function readDigit(prefix) {
+      const segs = [];
+      SEG_NAMES.forEach(function (s) {
+        if (set.has(prefix + ":" + s)) segs.push(s);
+      });
+      const key = segs.sort().join(",");
+      return SEG_MASK_TO_DIGIT[key] !== undefined ? SEG_MASK_TO_DIGIT[key] : null;
+    }
+    const d0 = readDigit("d0");
+    const d1 = readDigit("d1");
+    const d2 = readDigit("d2");
+    const hasH = set.has("op:h");
+    const hasV = set.has("op:v");
+    const op = hasH ? (hasV ? "+" : "-") : null;
+    const valid = d0 !== null && d1 !== null && d2 !== null && op !== null;
+    const holds = valid && (op === "+" ? (d0 + d1 === d2) : (d0 - d1 === d2));
+    const expr = valid ? (d0 + " " + op + " " + d1 + " = " + d2) : "";
+    return { d0: d0, op: op, d1: d1, d2: d2, valid: valid, holds: holds, expr: expr };
+  }
+
   function getValidMatchEdges(level) {
+    if (level.grid_type === "equation") {
+      return makeEquationValidEdges();
+    }
     if (level.grid_type === "tri") {
       return (level.valid_edges || []).slice();
     }
@@ -350,9 +403,62 @@
   // Deterministic analyzers
   // -------------------------------------------------------------------
   function analyzeMatchsticks(level, data) {
-    const edgeSet = new Set(data.edges || []);
+    const edgeArr = (data.edges || []).slice().sort();
+    const edgeSet = new Set(edgeArr);
     const initSet = new Set(level.initial_edges || []);
     const isTri = level.grid_type === "tri";
+    const isEq = level.grid_type === "equation";
+    const goal = level.goal || {};
+
+    const added = [];
+    edgeSet.forEach(function (e) { if (!initSet.has(e)) added.push(e); });
+    const removed = [];
+    initSet.forEach(function (e) { if (!edgeSet.has(e)) removed.push(e); });
+    const movesUsed = Math.max(added.length, removed.length);
+
+    if (isEq) {
+      const eq = decodeEquationEdges(edgeArr);
+      const checks = [];
+      let ok = true;
+
+      if (goal.exact_stick_count !== undefined) {
+        const cOk = edgeSet.size === goal.exact_stick_count;
+        ok = ok && cOk;
+        checks.push({ label: "Sticks: " + edgeSet.size + "/" + goal.exact_stick_count, ok: cOk });
+      }
+      if (goal.exact_removed !== undefined) {
+        const rOk = removed.length === goal.exact_removed && (!goal.no_additions || added.length === 0);
+        ok = ok && rOk;
+        checks.push({ label: "Removed: " + removed.length + "/" + goal.exact_removed, ok: rOk, over: removed.length > goal.exact_removed });
+      }
+      if (goal.max_moves !== undefined) {
+        const mOk = movesUsed >= 1 && movesUsed <= goal.max_moves;
+        ok = ok && mOk;
+        checks.push({ label: "Moves: " + movesUsed + "/" + goal.max_moves, ok: mOk, over: movesUsed > goal.max_moves });
+      }
+      ok = ok && eq.holds;
+      checks.push({
+        label: eq.valid ? (eq.expr + (eq.holds ? " ✓" : " ≠")) : "Check digits",
+        ok: eq.holds,
+      });
+
+      return {
+        family: "matchsticks",
+        grid_type: "equation",
+        equation: eq,
+        squares: [],
+        triangles: [],
+        shared_edges: [],
+        loose_sticks: [],
+        stick_count: edgeSet.size,
+        total_squares: 0,
+        total_triangles: 0,
+        moves_used: movesUsed,
+        checks: checks,
+        solved: ok,
+        reason: ok ? "Awesome! The equation is true!" : (eq.valid ? "Almost — check the math!" : "Make sure every digit looks clean!"),
+      };
+    }
 
     let squares = [];
     let triangles = [];
@@ -371,12 +477,7 @@
 
     const sharedEdges = Object.keys(edgeCount).filter(function (e) { return edgeCount[e] >= 2; }).sort();
     const looseSticks = Object.keys(edgeCount).filter(function (e) { return edgeCount[e] === 0; }).sort();
-    const added = [];
-    edgeSet.forEach(function (e) { if (!initSet.has(e)) added.push(e); });
-    const removed = [];
-    initSet.forEach(function (e) { if (!edgeSet.has(e)) removed.push(e); });
 
-    const goal = level.goal;
     const checks = [];
     let ok = true;
 
@@ -391,8 +492,11 @@
       ok = ok && rOk;
       checks.push({ label: "Removed: " + removed.length + "/" + goal.exact_removed, ok: rOk, over: rOver });
     }
-    if (goal.exact_moves !== undefined) {
-      const movesUsed = Math.max(added.length, removed.length);
+    if (goal.max_moves !== undefined) {
+      const mOk = movesUsed >= 1 && movesUsed <= goal.max_moves;
+      ok = ok && mOk;
+      checks.push({ label: "Moves: " + movesUsed + "/" + goal.max_moves, ok: mOk, over: movesUsed > goal.max_moves });
+    } else if (goal.exact_moves !== undefined) {
       if (movesUsed > goal.exact_moves) {
         checks.push({ label: "Moves: " + movesUsed + "/" + goal.exact_moves, ok: false, over: true });
       }
@@ -407,6 +511,12 @@
       ok = ok && zOk;
       if (!zOk) checks.push({ label: "Size 1x1", ok: false });
     }
+    if (goal.min_big_squares !== undefined) {
+      const bigSq = squares.filter(function (s) { return s.size >= 2; }).length;
+      const bOk = bigSq >= goal.min_big_squares;
+      ok = ok && bOk;
+      checks.push({ label: "Big squares: " + bigSq + "/" + goal.min_big_squares, ok: bOk });
+    }
     if (goal.exact_total_triangles !== undefined) {
       const tOk = triangles.length === goal.exact_total_triangles;
       ok = ok && tOk;
@@ -417,10 +527,58 @@
       ok = ok && tzOk;
       if (!tzOk) checks.push({ label: "Small triangles", ok: false });
     }
+    if (goal.min_big_triangles !== undefined) {
+      const bigTri = triangles.filter(function (t) { return t.size >= 2; }).length;
+      const btOk = bigTri >= goal.min_big_triangles;
+      ok = ok && btOk;
+      checks.push({ label: "Big triangles: " + bigTri + "/" + goal.min_big_triangles, ok: btOk });
+    }
     if (goal.max_loose_sticks !== undefined) {
       const lOk = looseSticks.length <= goal.max_loose_sticks;
       ok = ok && lOk;
       checks.push({ label: "Loose: " + looseSticks.length, ok: lOk });
+    }
+    if (goal.free_star && level.star_cell) {
+      let starFree = false;
+      if (Array.isArray(level.cup_patterns) && level.cup_patterns.length > 0) {
+        const keyNow = edgeArr.join("|");
+        const sc = level.star_cell;
+        let cupOk = false;
+        let starOutside = false;
+        for (let i = 0; i < level.cup_patterns.length; i++) {
+          const pat = level.cup_patterns[i];
+          if (pat.edges.join("|") === keyNow) {
+            cupOk = true;
+            starOutside = (pat.inside[0] !== sc[0] || pat.inside[1] !== sc[1]);
+            break;
+          }
+        }
+        checks.push({ label: cupOk ? "Cup shape ✓" : "Keep cup shape", ok: cupOk });
+        starFree = cupOk && starOutside;
+      } else if (isTri) {
+        const sc = level.star_cell;
+        const trapped = triangles.some(function (t) {
+          return t.size === 1 && t.kind === sc.kind && t.q === sc.q && t.r === sc.r;
+        });
+        starFree = !trapped && (goal.exact_total_triangles === undefined || triangles.length === goal.exact_total_triangles);
+      } else {
+        const sx = level.star_cell[0];
+        const sy = level.star_cell[1];
+        const trapped = squares.some(function (s) {
+          return s.kind === "square" && s.x <= sx && sx < s.x + s.size && s.y <= sy && sy < s.y + s.size;
+        });
+        starFree = !trapped && (goal.exact_total_squares === undefined || squares.length === goal.exact_total_squares);
+      }
+      ok = ok && starFree;
+      checks.push({ label: starFree ? "Star is free!" : "Star trapped", ok: starFree });
+    }
+    if (goal.flip_target && Array.isArray(level.target_edge_sets)) {
+      const keyNow = edgeArr.join("|");
+      const matched = level.target_edge_sets.some(function (tSet) {
+        return tSet.join("|") === keyNow;
+      });
+      ok = ok && matched;
+      checks.push({ label: matched ? "Flipped!" : "Flip the shape", ok: matched });
     }
 
     return {
@@ -433,6 +591,7 @@
       stick_count: edgeSet.size,
       total_squares: squares.length,
       total_triangles: triangles.length,
+      moves_used: movesUsed,
       checks: checks,
       solved: ok,
       reason: ok ? "Awesome! Every rule matches!" : "Keep trying — you're close!",
@@ -1489,7 +1648,7 @@
       const x = cubes[i][0];
       const y = cubes[i][1];
       const z = cubes[i][2];
-      const c = view === "side" ? y : x;
+      const c = view === "side" ? (gridSize - 1 - y) : x;
       const r = view === "top" ? y : (rows - 1 - z);
       filledSet.add(cellKey(c, r));
     }
@@ -1632,7 +1791,12 @@
       const wrongIds = data && Array.isArray(data.wrong_ids) ? data.wrong_ids : [];
       const correctOpt = (level.options || []).find(function (o) { return o.is_correct; });
       const solved = !!(correctOpt && pickedId === correctOpt.id);
-      const checks = [{ label: "Turn: " + level.angle_deg + "° CW", ok: solved }];
+      const dirSym = level.turn_dir === "ccw" ? "↺" : "↻";
+      const dirShort = level.turn_dir === "ccw" ? "CCW" : "CW";
+      const rotLbl = level.target_hour
+        ? (dirSym + " 12 → " + level.target_hour + " " + dirShort)
+        : ("Turn: " + level.angle_deg + "° CW");
+      const checks = [{ label: rotLbl, ok: solved }];
       if (wrongIds.length > 0) checks.push({ label: "Tries: " + (wrongIds.length + (solved ? 1 : 0)), ok: false });
       return { solved: solved, pickedId: pickedId, correctId: correctOpt ? correctOpt.id : null, wrongCount: wrongIds.length, checks: checks };
     }
@@ -1713,6 +1877,9 @@
     simulateRobot: simulateRobot,
     makeFullGridEdges: makeFullGridEdges,
     getValidMatchEdges: getValidMatchEdges,
+    SEG_NAMES: SEG_NAMES,
+    SEG_DIGITS: SEG_DIGITS,
+    decodeEquationEdges: decodeEquationEdges,
     triEdgeEndpoints: triEdgeEndpoints,
     generateSudoku: generateSudoku,
     countSudokuSolutions: countSudokuSolutions,

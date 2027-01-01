@@ -110,12 +110,59 @@ def collect_generator_phrases() -> set[tuple[str, str]]:
         phrases.add(("owl", f"Guide the robot around the rocks and light up all {stars} {_plural(stars, 'star')}!"))
 
     # Matchsticks — square remove
-    for rem_k in range(1, 5):
+    for rem_k in range(1, 7):
+        s_word = _plural(rem_k, "stick")
         for sq in range(1, 8):
+            sq_word = _plural(sq, "square")
             phrases.add((
                 "owl",
-                f"Remove {rem_k} {_plural(rem_k, 'stick')} so you keep exactly {sq} {_plural(sq, 'square')} and 0 loose sticks!",
+                f"Remove {rem_k} {s_word} so you keep exactly {sq} {sq_word} and 0 loose sticks!",
             ))
+            phrases.add((
+                "owl",
+                f"Remove {rem_k} {s_word} to leave exactly {sq} equal-size squares and 0 loose sticks!",
+            ))
+            phrases.add((
+                "owl",
+                f"Remove {rem_k} {s_word} to leave exactly {sq} {sq_word}, including a big one, with 0 loose sticks!",
+            ))
+    # Matchsticks — tri remove (large cuts)
+    for rem_k in range(2, 7):
+        s_word = _plural(rem_k, "stick")
+        for tr in range(1, 9):
+            tr_word = _plural(tr, "triangle")
+            phrases.add((
+                "owl",
+                f"Remove {rem_k} {s_word} so you keep exactly {tr} {tr_word} and 0 loose sticks!",
+            ))
+            phrases.add((
+                "owl",
+                f"Remove {rem_k} {s_word} to leave exactly {tr} {tr_word}, including a big one, with 0 loose sticks!",
+            ))
+    # Matchsticks — square & tri clean-to-clean restructuring
+    for move_k in (1, 2, 3):
+        s_word = _plural(move_k, "stick")
+        for sq in range(1, 8):
+            sq_word = _plural(sq, "square")
+            phrases.add((
+                "owl",
+                f"Move {move_k} {s_word} to turn this into exactly {sq} {sq_word} with 0 loose sticks!",
+            ))
+        for tr in range(1, 9):
+            tr_word = _plural(tr, "triangle")
+            phrases.add((
+                "owl",
+                f"Move {move_k} {s_word} to turn this into exactly {tr} {tr_word} with 0 loose sticks!",
+            ))
+    # Matchsticks — Olympiad brainteasers
+    phrases.add(("owl", "Move 2 sticks so the exact same cup shape stays, and the star is outside!"))
+    phrases.add(("owl", "Move 2 sticks so 2 clean triangles stay, and the star is outside!"))
+    phrases.add(("owl", "Move 2 sticks to flip this shape upside down!"))
+    phrases.add(("owl", "Move 3 sticks to flip this shape upside down!"))
+    # Matchsticks — 7-segment arithmetic
+    phrases.add(("owl", "Move 1 stick to make the math equation true!"))
+    phrases.add(("owl", "Move 2 sticks to make the math equation true!"))
+    phrases.add(("owl", "Remove 1 stick to make the math equation true!"))
     # Matchsticks — square move
     for move_k in range(1, 4):
         for sq in range(1, 7):
@@ -158,17 +205,18 @@ def collect_generator_phrases() -> set[tuple[str, str]]:
         phrases.add(("owl", f"Drag or tap the {n} blocks — and rotate them — to fill the glowing cutout with zero gaps!"))
     phrases.add(("clumsy", "Clumsy Bot jammed the blocks in sideways! Turn and slide them to fill the cutout cleanly."))
 
-    # Spatial — Rotation
-    for phrase in ("a quarter-turn (90°)", "a half-turn upside down (180°)", "a 270° clockwise turn"):
-        phrases.add(("owl", f"Spin the blue shape {phrase} clockwise. Which one matches without flipping it?"))
-        phrases.add(("clumsy", f"Clumsy Bot picked a flipped mirror instead of turning {phrase} clockwise! Find the true rotated match."))
+    # Spatial — Clock-Face Rotation (CW & CCW, no degrees)
+    for dir_word in ("clockwise", "counter-clockwise"):
+        for hour in (3, 6, 9):
+            phrases.add(("owl", f"Turn the blue shape {dir_word} from 12 to {hour}! Which one matches without flipping it?"))
+            phrases.add(("clumsy", f"Clumsy Bot flipped the shape instead of turning it {dir_word} from 12 to {hour}! Find the true match."))
 
     # Spatial — 3D Cubes & Shadow Maps
     phrases.add(("owl", "Count all the blocks in the tower — remember the hidden support blocks underneath!"))
     phrases.add(("clumsy", "Clumsy Bot forgot the hidden support blocks underneath! How many blocks are really in this tower?"))
-    phrases.add(("owl", "Imagine looking straight down from a helicopter! Paint every square that has at least one block."))
+    phrases.add(("owl", "Imagine looking straight down from the helicopter! Paint every square that has at least one block."))
     for vlabel in ("FRONT", "SIDE"):
-        phrases.add(("owl", f"Look straight from the {vlabel} arrow! Paint the flat silhouette shadow you would see."))
+        phrases.add(("owl", f"Look straight along the big {vlabel} arrow! Match the green and orange dots to paint the flat shadow."))
 
     # Spatial — Cube Nets
     phrases.add(("owl", "Only one of these six-square cutouts folds cleanly into a closed cube! Tap it."))
@@ -182,8 +230,8 @@ def collect_example_phrases() -> set[tuple[str, str]]:
     """Collect all English Worked Example narration lines directly from home_app/examples.js."""
     src = EXAMPLES_JS.read_text(encoding="utf-8")
     lines = re.findall(r'speak:\s*"([^"]+)"', src)
-    if len(lines) < 36:
-        raise RuntimeError(f"Expected >= 36 example narration lines in {EXAMPLES_JS}, found {len(lines)}")
+    if len(lines) < 72:
+        raise RuntimeError(f"Expected >= 72 example narration lines in {EXAMPLES_JS}, found {len(lines)}")
     return {("owl", normalize_text(line)) for line in lines if normalize_text(line)}
 
 

@@ -507,7 +507,6 @@
     status: { available: false, engines: { en: null, ru: null } },
     audio: null,
     audioEl: null,
-    _utterance: null,
     seq: 0,
     activeEl: null,
     checkDone: false,
@@ -543,50 +542,9 @@
         } catch (_) {}
         this.audio = null;
       }
-      this._utterance = null;
-      if ("speechSynthesis" in window) {
-        try { window.speechSynthesis.cancel(); } catch (_) {}
-      }
       if (this.activeEl) {
         this.activeEl.classList.remove("speaking");
         this.activeEl = null;
-      }
-    },
-    speakFallback: function (text, lang, elRef, token, onDone) {
-      const activeToken = token !== undefined ? token : this.seq;
-      const done = function () {
-        if (VoiceBox.seq === activeToken && typeof onDone === "function") onDone();
-      };
-      if (!("speechSynthesis" in window) || !text) {
-        done();
-        return;
-      }
-      try {
-        window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(text);
-        u.lang = lang === "ru" ? "ru-RU" : "en-US";
-        u.rate = lang === "ru" ? 0.92 : 0.94;
-        this._utterance = u;
-        if (elRef) {
-          this.activeEl = elRef;
-          elRef.classList.add("speaking");
-        }
-        const finish = function () {
-          if (VoiceBox._utterance === u) VoiceBox._utterance = null;
-          if (VoiceBox.seq !== activeToken) return;
-          if (elRef) elRef.classList.remove("speaking");
-          if (VoiceBox.activeEl === elRef) VoiceBox.activeEl = null;
-          done();
-        };
-        u.onend = finish;
-        u.onerror = finish;
-        window.speechSynthesis.speak(u);
-      } catch (_) {
-        if (VoiceBox.seq === activeToken) {
-          if (elRef) elRef.classList.remove("speaking");
-          if (VoiceBox.activeEl === elRef) VoiceBox.activeEl = null;
-          done();
-        }
       }
     },
     speak: function (text, opts) {
@@ -614,49 +572,52 @@
         : null;
       const audioUrl = staticUrl || localUrl;
 
-      if (audioUrl && typeof Audio !== "undefined") {
-        const audio = this.audioEl || (this.audioEl = new Audio());
-        this.audio = audio;
-        if (elRef) {
-          this.activeEl = elRef;
-          elRef.classList.add("speaking");
+      if (!audioUrl || typeof Audio === "undefined") {
+        if (typeof console !== "undefined" && console.warn) {
+          console.warn("[VoiceBox] Missing audio clip:", voice + "|" + normalizeSpeechText(text));
         }
-        const clearActive = function () {
-          if (elRef) elRef.classList.remove("speaking");
-          if (VoiceBox.activeEl === elRef) VoiceBox.activeEl = null;
-          if (VoiceBox.audio === audio) VoiceBox.audio = null;
-        };
-        audio.onended = function () {
-          if (VoiceBox.seq !== token) return;
-          clearActive();
-          notifyEnd();
-        };
-        audio.onerror = function () {
-          if (VoiceBox.seq !== token) return;
-          clearActive();
-          VoiceBox.speakFallback(text, lang, elRef, token, notifyEnd);
-        };
-        try {
-          if (audio.getAttribute("src") !== audioUrl || audio.error || audio.readyState === 0) {
-            audio.src = audioUrl;
-          } else {
-            audio.currentTime = 0;
-          }
-        } catch (_) {
-          audio.src = audioUrl;
-        }
-        const playPromise = audio.play();
-        if (playPromise && typeof playPromise.catch === "function") {
-          playPromise.catch(function () {
-            if (VoiceBox.seq !== token) return;
-            clearActive();
-            VoiceBox.speakFallback(text, lang, elRef, token, notifyEnd);
-          });
-        }
+        notifyEnd();
         return;
       }
 
-      this.speakFallback(text, lang, elRef, token, notifyEnd);
+      const audio = this.audioEl || (this.audioEl = new Audio());
+      this.audio = audio;
+      if (elRef) {
+        this.activeEl = elRef;
+        elRef.classList.add("speaking");
+      }
+      const clearActive = function () {
+        if (elRef) elRef.classList.remove("speaking");
+        if (VoiceBox.activeEl === elRef) VoiceBox.activeEl = null;
+        if (VoiceBox.audio === audio) VoiceBox.audio = null;
+      };
+      audio.onended = function () {
+        if (VoiceBox.seq !== token) return;
+        clearActive();
+        notifyEnd();
+      };
+      audio.onerror = function () {
+        if (VoiceBox.seq !== token) return;
+        clearActive();
+        notifyEnd();
+      };
+      try {
+        if (audio.getAttribute("src") !== audioUrl || audio.error || audio.readyState === 0) {
+          audio.src = audioUrl;
+        } else {
+          audio.currentTime = 0;
+        }
+      } catch (_) {
+        audio.src = audioUrl;
+      }
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(function () {
+          if (VoiceBox.seq !== token) return;
+          clearActive();
+          notifyEnd();
+        });
+      }
     },
   };
 
@@ -1849,27 +1810,161 @@
     return svg;
   }
 
+  function buildClockArcPath(cx, cy, r, startDeg, endDeg, isCCW) {
+    // Angles in degrees where 0 = 3 o'clock, -90 = 12 o'clock (standard SVG screen coords)
+    function pt(deg) {
+      const rad = deg * Math.PI / 180;
+      return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+    }
+    const p1 = pt(startDeg);
+    const p2 = pt(endDeg);
+    let span = isCCW ? (startDeg - endDeg) : (endDeg - startDeg);
+    while (span < 0) span += 360;
+    while (span > 360) span -= 360;
+    const largeArc = span > 180 ? 1 : 0;
+    const sweep = isCCW ? 0 : 1;
+    // Arrowhead tangent direction at endDeg
+    const tangRad = (endDeg + (isCCW ? -90 : 90)) * Math.PI / 180;
+    return {
+      d: "M " + p1.x.toFixed(1) + " " + p1.y.toFixed(1) + " A " + r + " " + r + " 0 " + largeArc + " " + sweep + " " + p2.x.toFixed(1) + " " + p2.y.toFixed(1),
+      endX: p2.x,
+      endY: p2.y,
+      tangX: Math.cos(tangRad),
+      tangY: Math.sin(tangRad),
+    };
+  }
+
   function renderSpatialRotation(level, data, facts) {
     const wrap = document.createElement("div");
     wrap.className = "rot-wrap";
-    const topRow = document.createElement("div");
-    topRow.className = "rot-target-row";
-    const tCard = document.createElement("div");
-    tCard.className = "rot-target-card";
-    const tLbl = document.createElement("div");
-    tLbl.className = "rot-target-lbl";
-    tLbl.textContent = facts.solved ? "Turned " + level.angle_deg + "°!" : "Original Shape";
-    const tSvg = makeSpatialShapeThumb(level.base_cells, level.anchor_cell, "#4c6ef5", 112);
+    const isCCW = level.turn_dir === "ccw";
+    const targetHour = level.target_hour || (level.angle_deg === 90 ? 3 : (level.angle_deg === 180 ? 6 : 9));
+    const animDeg = level.anim_deg !== undefined ? level.anim_deg : (level.angle_deg || 90);
+    const dirLabel = isCCW ? "Counter-Clockwise ↺" : "Clockwise ↻";
+    const accentCol = isCCW ? "#d9480f" : "#3b5bdb";
+    const arcSoft = isCCW ? "rgba(217, 72, 15, 0.16)" : "rgba(59, 91, 219, 0.16)";
+
+    // Distinct upper Clock Stage Panel
+    const stagePanel = document.createElement("div");
+    stagePanel.className = "rot-stage-panel " + (isCCW ? "dir-ccw" : "dir-cw");
+
+    const stageHead = document.createElement("div");
+    stageHead.className = "rot-stage-head";
+    stageHead.textContent = facts.solved
+      ? ("Turned to " + targetHour + " o'clock! ✓")
+      : ("Start at 12 · Turn " + dirLabel + " to " + targetHour);
+    stagePanel.appendChild(stageHead);
+
+    // Inline SVG Clock Dial (236x236) with centered rotatable shape
+    const dialWrap = document.createElement("div");
+    dialWrap.className = "rot-dial-wrap";
+    const dialSize = 236;
+    const cx = dialSize / 2;
+    const cy = dialSize / 2;
+    const dialSvg = el("svg", {
+      viewBox: "0 0 " + dialSize + " " + dialSize,
+      class: "rot-dial-svg",
+      "aria-label": "Clock dial turning from 12 to " + targetHour + " " + (isCCW ? "counter-clockwise" : "clockwise"),
+    });
+
+    // Outer & inner clock rings
+    el("circle", { cx: cx, cy: cy, r: 102, fill: "var(--surface)", stroke: accentCol, "stroke-width": 2.5, opacity: 0.96 }, dialSvg);
+    el("circle", { cx: cx, cy: cy, r: 66, fill: arcSoft, stroke: "var(--border)", "stroke-width": 1.2, "stroke-dasharray": "4 4" }, dialSvg);
+
+    // 12 clock ticks
+    for (let h = 0; h < 12; h++) {
+      const a = (-90 + h * 30) * Math.PI / 180;
+      const isMajor = h % 3 === 0;
+      const rIn = isMajor ? 82 : 89;
+      const rOut = 96;
+      el("line", {
+        x1: (cx + rIn * Math.cos(a)).toFixed(1),
+        y1: (cy + rIn * Math.sin(a)).toFixed(1),
+        x2: (cx + rOut * Math.cos(a)).toFixed(1),
+        y2: (cy + rOut * Math.sin(a)).toFixed(1),
+        stroke: isMajor ? accentCol : "var(--text-muted)",
+        "stroke-width": isMajor ? 2.6 : 1.5,
+        "stroke-linecap": "round",
+        opacity: isMajor ? 0.75 : 0.4,
+      }, dialSvg);
+    }
+
+    // Thick directional arc along rim from 12 toward targetHour
+    const hourDegMap = { 12: -90, 3: 0, 6: 90, 9: 180 };
+    const startDeg = -90 + (isCCW ? -18 : 18);
+    const endDeg = hourDegMap[targetHour] + (isCCW ? 21 : -21);
+    const arc = buildClockArcPath(cx, cy, 80, startDeg, endDeg, isCCW);
+    el("path", {
+      d: arc.d,
+      fill: "none",
+      stroke: accentCol,
+      "stroke-width": 6.5,
+      "stroke-linecap": "round",
+    }, dialSvg);
+    // Filled solid arrowhead at end of arc
+    const ax = arc.endX;
+    const ay = arc.endY;
+    const tx = arc.tangX;
+    const ty = arc.tangY;
+    const nx = -ty;
+    const ny = tx;
+    const tip = [ax + tx * 9, ay + ty * 9];
+    const left = [ax - tx * 6 + nx * 8, ay - ty * 6 + ny * 8];
+    const right = [ax - tx * 6 - nx * 8, ay - ty * 6 - ny * 8];
+    el("polygon", {
+      points: tip[0].toFixed(1) + "," + tip[1].toFixed(1) + " " + left[0].toFixed(1) + "," + left[1].toFixed(1) + " " + right[0].toFixed(1) + "," + right[1].toFixed(1),
+      fill: accentCol,
+    }, dialSvg);
+
+    // 12, 3, 6, 9 number badges
+    const majorHours = [
+      { h: 12, x: cx, y: 17 },
+      { h: 3, x: dialSize - 18, y: cy + 1 },
+      { h: 6, x: cx, y: dialSize - 17 },
+      { h: 9, x: 18, y: cy + 1 },
+    ];
+    majorHours.forEach(function (mh) {
+      const isStart = mh.h === 12;
+      const isTarget = mh.h === targetHour;
+      const bg = isTarget ? accentCol : (isStart ? "var(--surface)" : "transparent");
+      const strokeC = (isStart || isTarget) ? accentCol : "none";
+      const txtC = isTarget ? "#fff" : (isStart ? accentCol : "var(--text-muted)");
+      if (isStart || isTarget) {
+        el("circle", {
+          cx: mh.x, cy: mh.y, r: isTarget ? 15 : 13.5,
+          fill: bg, stroke: strokeC, "stroke-width": 2.4,
+          class: isTarget && !facts.solved ? "clock-target-pulse" : "",
+        }, dialSvg);
+      }
+      const t = el("text", {
+        x: mh.x, y: mh.y + 5.5,
+        "text-anchor": "middle",
+        "font-size": (isStart || isTarget) ? 14 : 13,
+        "font-weight": 900,
+        fill: txtC,
+      }, dialSvg);
+      t.textContent = String(mh.h);
+    });
+
+    dialWrap.appendChild(dialSvg);
+
+    // Shape centered inside the clock dial (rotates smoothly when solved!)
+    const centerBox = document.createElement("div");
+    centerBox.className = "rot-dial-center";
+    const tSvg = makeSpatialShapeThumb(level.base_cells, level.anchor_cell, "#4c6ef5", 98);
     tSvg.classList.add("rot-target-svg");
-    if (facts.solved) tSvg.style.transform = "rotate(" + level.angle_deg + "deg)";
-    tCard.appendChild(tLbl);
-    tCard.appendChild(tSvg);
-    topRow.appendChild(tCard);
-    const arrow = document.createElement("div");
-    arrow.className = "rot-arrow-badge";
-    arrow.innerHTML = "<span class='rot-arrow-ico'>↻</span><span class='rot-arrow-deg'>" + level.angle_deg + "° CW</span>";
-    topRow.appendChild(arrow);
-    wrap.appendChild(topRow);
+    if (facts.solved) tSvg.style.transform = "rotate(" + animDeg + "deg)";
+    centerBox.appendChild(tSvg);
+    dialWrap.appendChild(centerBox);
+
+    stagePanel.appendChild(dialWrap);
+    wrap.appendChild(stagePanel);
+
+    // Clear visual separator between target stage and choices
+    const divider = document.createElement("div");
+    divider.className = "rot-divider";
+    divider.innerHTML = "<span class='rot-divider-pill'>👇 Pick the matching shape below</span>";
+    wrap.appendChild(divider);
 
     const grid = document.createElement("div");
     grid.className = "rot-options-grid";
@@ -1915,18 +2010,55 @@
     const isoCard = document.createElement("div");
     isoCard.className = "cubes-iso-card";
 
-    const dx = 26; const dy = 15; const dz = 30; const cx0 = 130; const cy0 = 132;
-    const svg = el("svg", { viewBox: "0 0 260 232", class: "cubes-iso-svg", "aria-label": "3D cube tower" });
-    for (let x = 0; x < level.grid_size; x++) {
-      for (let y = 0; y < level.grid_size; y++) {
+    const isBp = level.subkind === "blueprint";
+    const gs = level.grid_size;
+    const dx = 26;
+    const dy = 15;
+    const dz = 30;
+    const vbW = isBp ? 304 : 260;
+    const vbH = isBp ? 276 : 232;
+    const cx0 = vbW / 2;
+    const cy0 = isBp ? 148 : 132;
+    const baseYOff = cy0 - (gs - 1) * dy + 24;
+    const isoPt = function (gx, gy) {
+      return {
+        x: cx0 + (gx - gy) * dx,
+        y: baseYOff + (gx + gy) * dy,
+      };
+    };
+
+    const svg = el("svg", { viewBox: "0 0 " + vbW + " " + vbH, class: "cubes-iso-svg", "aria-label": "3D cube tower" });
+
+    // Base grid tiles
+    for (let x = 0; x < gs; x++) {
+      for (let y = 0; y < gs; y++) {
         const px = cx0 + (x - y) * dx;
-        const py = cy0 + (x + y) * dy - (level.grid_size - 1) * dy + 24;
+        const py = baseYOff + (x + y) * dy;
         el("polygon", {
           points: [[px, py - dy], [px + dx, py], [px, py + dy], [px - dx, py]].map(function (p) { return p.join(","); }).join(" "),
           fill: "var(--svg-tile)", stroke: "var(--border)", "stroke-width": 1.2,
         }, svg);
       }
     }
+
+    // Highlighted viewed base edge (behind/under cubes)
+    if (isBp) {
+      const pBL = isoPt(-0.5, gs - 0.5);   // Left corner of base plate (x=0, y=gs)
+      const pBM = isoPt(gs - 0.5, gs - 0.5); // Bottom-front corner (x=gs, y=gs)
+      const pBR = isoPt(gs - 0.5, -0.5);   // Right corner (x=gs, y=0)
+      const edgeLine = level.view === "side"
+        ? [pBM, pBR]
+        : [pBL, pBM];
+      el("line", {
+        x1: edgeLine[0].x, y1: edgeLine[0].y, x2: edgeLine[1].x, y2: edgeLine[1].y,
+        stroke: "var(--accent)", "stroke-width": 7, "stroke-linecap": "round", opacity: 0.35,
+      }, svg);
+      el("line", {
+        x1: edgeLine[0].x, y1: edgeLine[0].y, x2: edgeLine[1].x, y2: edgeLine[1].y,
+        stroke: "var(--accent)", "stroke-width": 4, "stroke-linecap": "round",
+      }, svg);
+    }
+
     const colors = [
       { top: "#748ffc", left: "#5c7cfa", right: "#3b5bdb" },
       { top: "#ffd43b", left: "#fcc419", right: "#e67700" },
@@ -1937,7 +2069,7 @@
       .slice().sort(function (a, b) { return (a[0] + a[1] + a[2]) - (b[0] + b[1] + b[2]) || a[0] - b[0] || a[1] - b[1]; })
       .forEach(function (c) {
         const px = cx0 + (c[0] - c[1]) * dx;
-        const py = cy0 + (c[0] + c[1]) * dy - (level.grid_size - 1) * dy + 24 - c[2] * dz;
+        const py = baseYOff + (c[0] + c[1]) * dy - c[2] * dz;
         const col = colors[c[2] % colors.length];
         function poly(pts, fill) {
           el("polygon", { points: pts.map(function (p) { return p.join(","); }).join(" "), fill: fill, stroke: "rgba(18,22,33,0.5)", "stroke-width": 1.3, "stroke-linejoin": "round" }, svg);
@@ -1946,9 +2078,66 @@
         poly([[px, py + dy - dz], [px + dx, py - dz], [px + dx, py], [px, py + dy]], col.right);
         poly([[px, py - dy - dz], [px + dx, py - dz], [px, py + dy - dz], [px - dx, py - dz]], col.top);
       });
-    if (level.subkind === "blueprint") {
-      const info = { top: { x: 130, y: 18, txt: "↓ TOP VIEW" }, front: { x: 64, y: 218, txt: "↗ FRONT" }, side: { x: 196, y: 218, txt: "SIDE ↖" } }[level.view];
-      if (info) el("text", { x: info.x, y: info.y, "text-anchor": "middle", "font-size": 12, "font-weight": 900, fill: "var(--accent)" }, svg).textContent = info.txt;
+
+    // Big bold directional arrow + icon badge + paired green (L) / orange (R) edge markers
+    if (isBp) {
+      const pBL = isoPt(-0.5, gs - 0.5);
+      const pBM = isoPt(gs - 0.5, gs - 0.5);
+      const pBR = isoPt(gs - 0.5, -0.5);
+
+      function drawBigArrow(x1, y1, x2, y2, color) {
+        const adx = x2 - x1;
+        const ady = y2 - y1;
+        const len = Math.hypot(adx, ady) || 1;
+        const ux = adx / len;
+        const uy = ady / len;
+        const nx = -uy;
+        const ny = ux;
+        const sx2 = x2 - ux * 12;
+        const sy2 = y2 - uy * 12;
+        el("line", { x1: x1, y1: y1, x2: sx2, y2: sy2, stroke: "#fff", "stroke-width": 10.5, "stroke-linecap": "round" }, svg);
+        el("line", { x1: x1, y1: y1, x2: sx2, y2: sy2, stroke: color, "stroke-width": 6.5, "stroke-linecap": "round" }, svg);
+        const pts = [
+          [x2, y2],
+          [x2 - ux * 16 + nx * 10, y2 - uy * 16 + ny * 10],
+          [x2 - ux * 16 - nx * 10, y2 - uy * 16 - ny * 10],
+        ].map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" ");
+        el("polygon", { points: pts, fill: color, stroke: "#fff", "stroke-width": 2, "stroke-linejoin": "round" }, svg);
+      }
+
+      function drawBadgePill(bx, by, txt, col) {
+        const g = el("g", {}, svg);
+        el("rect", { x: bx - 52, y: by - 13, width: 104, height: 26, rx: 13, fill: col, stroke: "#fff", "stroke-width": 2 }, g);
+        const t = el("text", { x: bx, y: by + 4.5, "text-anchor": "middle", "font-size": 12, "font-weight": 900, fill: "#fff" }, g);
+        t.textContent = txt;
+      }
+
+      function drawEdgeMarker(pt, fill, lbl) {
+        el("circle", { cx: pt.x, cy: pt.y, r: 9.5, fill: fill, stroke: "#fff", "stroke-width": 2.2 }, svg);
+        const t = el("text", { x: pt.x, y: pt.y + 4, "text-anchor": "middle", "font-size": 10, "font-weight": 900, fill: "#fff" }, svg);
+        t.textContent = lbl;
+      }
+
+      if (level.view === "top") {
+        drawBadgePill(cx0, 18, "🚁 TOP VIEW", "#3b5bdb");
+        drawBigArrow(cx0, 34, cx0, 74, "#3b5bdb");
+        drawEdgeMarker({ x: pBL.x - 10, y: pBL.y + 4 }, "#2b8a3e", "L");
+        drawEdgeMarker({ x: pBM.x, y: pBM.y + 12 }, "#f08c00", "R");
+      } else if (level.view === "front") {
+        const mx = (pBL.x + pBM.x) / 2;
+        const my = (pBL.y + pBM.y) / 2;
+        drawBigArrow(mx - 44, my + 40, mx - 6, my + 7, "#3b5bdb");
+        drawBadgePill(64, vbH - 18, "👀 FRONT", "#3b5bdb");
+        drawEdgeMarker({ x: pBL.x - 11, y: pBL.y + 2 }, "#2b8a3e", "L");
+        drawEdgeMarker({ x: pBM.x + 2, y: pBM.y + 12 }, "#f08c00", "R");
+      } else {
+        const mx = (pBM.x + pBR.x) / 2;
+        const my = (pBM.y + pBR.y) / 2;
+        drawBigArrow(mx + 44, my + 40, mx + 6, my + 7, "#3b5bdb");
+        drawBadgePill(vbW - 64, vbH - 18, "👀 SIDE", "#3b5bdb");
+        drawEdgeMarker({ x: pBM.x - 2, y: pBM.y + 12 }, "#2b8a3e", "L");
+        drawEdgeMarker({ x: pBR.x + 11, y: pBR.y + 2 }, "#f08c00", "R");
+      }
     }
     isoCard.appendChild(svg);
 
@@ -2006,9 +2195,14 @@
         }
       }
       bpCard.appendChild(grid);
+      // Matching colored Left (green) / Right (orange) alignment bar
+      const lrBar = document.createElement("div");
+      lrBar.className = "bp-lr-bar";
+      lrBar.innerHTML = "<span class='bp-dot left'>L</span><span class='bp-lr-line'></span><span class='bp-dot right'>R</span>";
+      bpCard.appendChild(lrBar);
       const cap = document.createElement("div");
       cap.className = "bp-axis-caption";
-      cap.textContent = level.view === "top" ? "Back row on top · Front below" : "Floor row on bottom · Roof on top";
+      cap.textContent = level.view === "top" ? "Back row on top · Front edge below" : "Floor row on bottom · Roof on top";
       bpCard.appendChild(cap);
       stage.appendChild(bpCard);
       wrap.appendChild(stage);
@@ -2071,6 +2265,12 @@
   function renderSpatialNets(level, data, facts) {
     const wrap = document.createElement("div");
     wrap.className = "nets-wrap";
+    if (level.bonus_age) {
+      const badge = document.createElement("div");
+      badge.className = "bonus-age-pill";
+      badge.textContent = "⭐ " + level.bonus_age + " Bonus Challenge";
+      wrap.appendChild(badge);
+    }
     if (level.subkind === "opposite_face") {
       const wrongSet = new Set(data.wrong_cells || []);
       const starKey = E.cellKey(level.star_cell[0], level.star_cell[1]);
@@ -2131,6 +2331,7 @@
   // -------------------------------------------------------------------
   function renderMatchsticks(level, data, facts, anim) {
     const isTri = level.grid_type === "tri";
+    const isEq = level.grid_type === "equation";
     const allowDiag = !!level.allow_diag;
     const edgeSet = new Set(data.edges || []);
     const sharedSet = new Set(facts.shared_edges || []);
@@ -2138,6 +2339,84 @@
     const isMove = level.mode === "move" || level.mode === "move_or_remove";
     const validEdges = E.getValidMatchEdges(level);
     const initSet = new Set(level.initial_edges || []);
+
+    if (isEq) {
+      const width = 540;
+      const height = 186;
+      const segW = 66;
+      const segH = 60;
+      const topY = 32;
+      const midY = topY + segH;
+      const botY = midY + segH;
+      const digitX = { d0: 28, d1: 194, d2: 392 };
+      const opCx = 144;
+      const eqCx = 324;
+
+      const eqCoords = function (eid) {
+        const parts = eid.split(":");
+        const prefix = parts[0];
+        const seg = parts[1];
+        if (prefix === "op") {
+          if (seg === "h") return { x1: opCx - 24, y1: midY, x2: opCx + 24, y2: midY };
+          return { x1: opCx, y1: midY - 24, x2: opCx, y2: midY + 24 };
+        }
+        const x0 = digitX[prefix] || 0;
+        const x1 = x0 + segW;
+        if (seg === "t") return { x1: x0, y1: topY, x2: x1, y2: topY };
+        if (seg === "m") return { x1: x0, y1: midY, x2: x1, y2: midY };
+        if (seg === "b") return { x1: x0, y1: botY, x2: x1, y2: botY };
+        if (seg === "tl") return { x1: x0, y1: topY, x2: x0, y2: midY };
+        if (seg === "tr") return { x1: x1, y1: topY, x2: x1, y2: midY };
+        if (seg === "bl") return { x1: x0, y1: midY, x2: x0, y2: botY };
+        return { x1: x1, y1: midY, x2: x1, y2: botY };
+      };
+
+      const verts = [];
+      ["d0", "d1", "d2"].forEach(function (p) {
+        const x0 = digitX[p];
+        [topY, midY, botY].forEach(function (yv) {
+          verts.push({ x: x0, y: yv });
+          verts.push({ x: x0 + segW, y: yv });
+        });
+      });
+
+      const svg = el("svg", {
+        class: "board-svg eq-board-svg",
+        viewBox: "0 0 " + width + " " + height,
+        role: "img",
+        "aria-label": level.title,
+      });
+
+      // Subtle slot backgrounds for digits and operator
+      ["d0", "d1", "d2"].forEach(function (p) {
+        el("rect", {
+          x: digitX[p] - 12, y: topY - 14, width: segW + 24, height: segH * 2 + 28,
+          rx: 14, fill: "var(--svg-tile)", opacity: 0.45, "pointer-events": "none",
+        }, svg);
+      });
+      // Fixed "=" sign (non-editable muted metal sticks)
+      [midY - 12, midY + 12].forEach(function (yy) {
+        el("line", {
+          x1: eqCx - 22, y1: yy, x2: eqCx + 22, y2: yy,
+          stroke: "var(--text-muted)", "stroke-width": 8, "stroke-linecap": "round", opacity: 0.55,
+          "pointer-events": "none",
+        }, svg);
+      });
+
+      const matchWrap = document.createElement("div");
+      matchWrap.className = "match-wrap";
+      const trashEl = document.createElement("div");
+      trashEl.className = "drag-trash-zone";
+      trashEl.textContent = "🗑️ Drop here to remove";
+      drawMatchEdgesAndVerts(svg, validEdges, data.edges || [], eqCoords, verts, {
+        level: level, data: data, edgeSet: edgeSet,
+        sharedSet: sharedSet, looseSet: looseSet, initSet: initSet, isMove: isMove,
+        allowDiag: false, anim: anim, trashEl: trashEl,
+      });
+      matchWrap.appendChild(svg);
+      if (level.mode === "remove" || level.mode === "move_or_remove") matchWrap.appendChild(trashEl);
+      return matchWrap;
+    }
 
     let coords;
     let width;
@@ -2207,6 +2486,23 @@
 
       const matchWrap = document.createElement("div");
       matchWrap.className = "match-wrap";
+      if (level.flip_label) {
+        const fb = document.createElement("div");
+        fb.className = "match-goal-banner";
+        fb.textContent = level.flip_label;
+        matchWrap.appendChild(fb);
+      }
+      if (level.star_cell && !Array.isArray(level.star_cell) && level.star_cell.kind) {
+        const sc = level.star_cell;
+        const p1 = projTri(sc.q, sc.r);
+        const p2 = sc.kind === "d" ? projTri(sc.q + 1, sc.r) : projTri(sc.q - 1, sc.r + 1);
+        const p3 = sc.kind === "d" ? projTri(sc.q, sc.r + 1) : projTri(sc.q, sc.r + 1);
+        const sx = (p1.x + p2.x + p3.x) / 3;
+        const sy = (p1.y + p2.y + p3.y) / 3;
+        el("circle", { cx: sx.toFixed(1), cy: sy.toFixed(1), r: 19, fill: "rgba(250, 176, 5, 0.25)", stroke: "#fab005", "stroke-width": 2, class: "star-goal-pulse", "pointer-events": "none" }, svg);
+        const st = el("text", { x: sx.toFixed(1), y: (sy + 8).toFixed(1), "text-anchor": "middle", "font-size": 24, "pointer-events": "none" }, svg);
+        st.textContent = "⭐";
+      }
       const trashEl = document.createElement("div");
       trashEl.className = "drag-trash-zone";
       trashEl.textContent = "🗑️ Drop here to remove";
@@ -2301,6 +2597,19 @@
 
     const matchWrap = document.createElement("div");
     matchWrap.className = "match-wrap";
+    if (level.flip_label) {
+      const fb = document.createElement("div");
+      fb.className = "match-goal-banner";
+      fb.textContent = level.flip_label;
+      matchWrap.appendChild(fb);
+    }
+    if (Array.isArray(level.star_cell)) {
+      const sx = pad + (level.star_cell[0] + 0.5) * cell;
+      const sy = pad + (level.star_cell[1] + 0.5) * cell;
+      el("circle", { cx: sx, cy: sy, r: 24, fill: "rgba(250, 176, 5, 0.25)", stroke: "#fab005", "stroke-width": 2.4, class: "star-goal-pulse", "pointer-events": "none" }, svg);
+      const st = el("text", { x: sx, y: sy + 10, "text-anchor": "middle", "font-size": 28, "pointer-events": "none" }, svg);
+      st.textContent = "⭐";
+    }
     const trashEl = document.createElement("div");
     trashEl.className = "drag-trash-zone";
     trashEl.textContent = "🗑️ Drop here to remove";
@@ -4640,6 +4949,8 @@
         { val: "square", label: "Square" },
         { val: "diag", label: "45° Diag" },
         { val: "tri", label: "60° Tri" },
+        { val: "olympiad", label: "Brainteaser" },
+        { val: "math", label: "Math" },
       ],
       symmetry: [
         { val: "auto", label: "Mix" },
@@ -4673,6 +4984,7 @@
         { val: "polyomino", label: "Tangrams" },
         { val: "rotation", label: "Rotate" },
         { val: "3d", label: "3D" },
+        { val: "nets", label: "Nets (8+)" },
       ],
     };
 
@@ -5602,9 +5914,9 @@
     } else if (level.family === "spatial") {
       const exUnseen = window.WorkedExamples && !window.WorkedExamples.hasSeen(window.WorkedExamples.getKeyForLevel(level));
       if (level.mode === "polyomino") helper.textContent = exUnseen ? "New here? Tap 👀 Example to watch how blocks fit!" : "Drag blocks into the cutout mold, or tap a block and Rotate (R).";
-      else if (level.mode === "rotation") helper.textContent = "Compare the corners carefully — mirror flips do NOT count as turns!";
-      else if (level.mode === "cubes") helper.textContent = level.subkind === "blueprint" ? "Tap squares to paint the exact flat shadow from that arrow!" : "Every hidden block holds up a taller block above it.";
-      else helper.textContent = level.subkind === "opposite_face" ? "Fold mentally along the dashed white creases." : "Count all 6 faces and watch for two flaps colliding!";
+      else if (level.mode === "rotation") helper.textContent = "Trace the arrow around the clock from 12 to " + (level.target_hour || 3) + " — mirror flips do NOT count!";
+      else if (level.mode === "cubes") helper.textContent = level.subkind === "blueprint" ? "Match the green (L) and orange (R) dots along the arrow to paint the flat shadow!" : "Every hidden block holds up a taller block above it.";
+      else helper.textContent = (level.bonus_age ? level.bonus_age + " Bonus · " : "") + (level.subkind === "opposite_face" ? "Fold mentally along the dashed white creases." : "Count all 6 faces and watch for two flaps colliding!");
     }
     bCard.appendChild(helper);
 
