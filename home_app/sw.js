@@ -1,7 +1,7 @@
 /* Logic Lab Service Worker — Offline-First App Shell + On-Demand Audio Cache */
 "use strict";
 
-const ASSET_VERSION = "22";
+const ASSET_VERSION = "23";
 const APP_CACHE = "logic-lab-app-v" + ASSET_VERSION;
 const AUDIO_CACHE = "logic-lab-audio-v1";
 
@@ -235,7 +235,7 @@ self.addEventListener("message", function (event) {
               if (res && res.status === 200) {
                 return cache.put(url, res).then(function () {
                   cachedCount++;
-                  report(cachedCount, false);
+                  if (cachedCount % 8 === 0) report(cachedCount, false);
                 });
               }
               return undefined;

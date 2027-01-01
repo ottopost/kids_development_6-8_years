@@ -103,7 +103,7 @@
               } catch (_) {}
             });
             PWA.audioCached = count;
-            if (state.activePanel === "menu") render();
+            if (state.activePanel === "menu") updateAudioCacheInPlace();
           });
         })
         .catch(function () {});
@@ -132,7 +132,7 @@
         PWA.audioCached = Number(data.cached) || 0;
         PWA.audioTotal = Number(data.total) || PWA.audioTotal;
         PWA.audioCaching = !data.done;
-        if (state.activePanel === "menu") render();
+        if (state.activePanel === "menu") updateAudioCacheInPlace();
       });
 
       navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
@@ -272,6 +272,41 @@
         });
     },
   };
+
+  function getSyncLabel(syncSt) {
+    if (syncSt === "saving") return "Saving progress…";
+    if (syncSt === "saved") return "Progress synced";
+    if (syncSt === "error") return "Sync error (saved locally)";
+    return "Cloud sync active";
+  }
+
+  function updateSyncStatusInPlace(syncSt) {
+    const dot = document.querySelector("[data-sync-dot='1']");
+    const txt = document.querySelector("[data-sync-text='1']");
+    if (dot) dot.className = "auth-sync-dot " + (syncSt || "idle");
+    if (txt) txt.textContent = getSyncLabel(syncSt || "idle");
+  }
+
+  function updateAudioCacheInPlace() {
+    const btn = document.querySelector("[data-audio-cache-btn='1']");
+    const badge = document.querySelector("[data-audio-cache-badge='1']");
+    if (!btn || !badge) {
+      if (state.activePanel === "menu") render();
+      return;
+    }
+    const ready = PWA.isAudioReady();
+    btn.disabled = ready || PWA.audioCaching;
+    if (ready) {
+      badge.className = "pop-toggle ready";
+      badge.textContent = "Ready ✓";
+    } else if (PWA.audioCaching || PWA.audioCached > 0) {
+      badge.className = "pop-count";
+      badge.textContent = PWA.audioCached + "/" + PWA.audioTotal;
+    } else {
+      badge.className = "pop-toggle";
+      badge.textContent = "Save";
+    }
+  }
 
   // -------------------------------------------------------------------
   // Warm Montessori tactile sound synthesizer (Web Audio API, offline)
@@ -1296,6 +1331,7 @@
     }
     if (name === "menu" || name === "account") {
       SoundFX.click();
+      if (opening && name === "menu") triggerAnim("drawer_open", "menu");
     } else {
       SoundFX.drawer();
       if (opening && animKey) triggerAnim("drawer_open", animKey);
@@ -5180,9 +5216,9 @@
     return card;
   }
 
-  function renderBottomSheet(title, bodyEl, sheetClass) {
+  function renderBottomSheet(title, bodyEl, sheetClass, animate) {
     const backdrop = document.createElement("div");
-    backdrop.className = "sheet-backdrop";
+    backdrop.className = "sheet-backdrop" + (animate ? " sheet-enter" : "");
     backdrop.setAttribute("role", "dialog");
     backdrop.setAttribute("aria-modal", "true");
     backdrop.addEventListener("click", function (ev) {
@@ -5194,7 +5230,7 @@
     });
 
     const sheet = document.createElement("div");
-    sheet.className = "bottom-sheet" + (sheetClass ? " " + sheetClass : "");
+    sheet.className = "bottom-sheet" + (sheetClass ? " " + sheetClass : "") + (animate ? " sheet-enter" : "");
 
     const handle = document.createElement("div");
     handle.className = "sheet-handle";
@@ -5240,9 +5276,7 @@
       const curUser = LA.getUser();
       if (curUser) {
         const syncSt = LA.getSyncStatus ? LA.getSyncStatus() : "idle";
-        const syncLabel = syncSt === "saving"
-          ? "Saving progress…"
-          : (syncSt === "saved" ? "Progress synced" : (syncSt === "error" ? "Sync error (saved locally)" : "Cloud sync active"));
+        const syncLabel = getSyncLabel(syncSt);
 
         const info = document.createElement("div");
         info.className = "sheet-account-info";
@@ -5253,7 +5287,9 @@
         accSync.className = "pop-account-sync";
         const sDot = document.createElement("span");
         sDot.className = "auth-sync-dot " + syncSt;
+        sDot.setAttribute("data-sync-dot", "1");
         const sTxt = document.createElement("span");
+        sTxt.setAttribute("data-sync-text", "1");
         sTxt.textContent = syncLabel;
         accSync.appendChild(sDot);
         accSync.appendChild(sTxt);
@@ -5416,19 +5452,21 @@
       const audioItem = document.createElement("button");
       audioItem.type = "button";
       audioItem.className = "pop-item";
+      audioItem.setAttribute("data-audio-cache-btn", "1");
       const audioReady = PWA.isAudioReady();
       audioItem.disabled = audioReady || PWA.audioCaching;
-      let audioBadgeHtml = "<span class='pop-toggle'>Save</span>";
+      let audioBadgeClass = "pop-toggle";
+      let audioBadgeText = "Save";
       if (audioReady) {
-        audioBadgeHtml = "<span class='pop-toggle ready'>Ready ✓</span>";
-      } else if (PWA.audioCaching) {
-        audioBadgeHtml = "<span class='pop-count'>" + PWA.audioCached + "/" + PWA.audioTotal + "</span>";
-      } else if (PWA.audioCached > 0) {
-        audioBadgeHtml = "<span class='pop-count'>" + PWA.audioCached + "/" + PWA.audioTotal + "</span>";
+        audioBadgeClass = "pop-toggle ready";
+        audioBadgeText = "Ready ✓";
+      } else if (PWA.audioCaching || PWA.audioCached > 0) {
+        audioBadgeClass = "pop-count";
+        audioBadgeText = PWA.audioCached + "/" + PWA.audioTotal;
       }
       audioItem.innerHTML =
         "<span class='pop-item-lbl'>📥 Offline Voiceover</span>" +
-        audioBadgeHtml;
+        "<span class='" + audioBadgeClass + "' data-audio-cache-badge='1'>" + audioBadgeText + "</span>";
       audioItem.addEventListener("click", function () {
         SoundFX.click();
         PWA.cacheAllAudio();
@@ -5576,22 +5614,25 @@
     root.appendChild(grid);
   }
 
+  let prevRenderedPanel = null;
+
   function appendActiveSheet(root, level, anim) {
     if (!state.activePanel) return;
+    const animate = !!(anim && anim.type === "drawer_open");
     if (state.activePanel === "stars") {
-      root.appendChild(renderBottomSheet("⭐ Stars & Calendar", renderStarsDrawer(anim)));
+      root.appendChild(renderBottomSheet("⭐ Stars & Calendar", renderStarsDrawer(anim), "", animate));
     } else if (state.activePanel === "ach") {
-      root.appendChild(renderBottomSheet("🏆 Achievements", renderAchievementsDrawer(anim, "en"), "sheet-wide"));
+      root.appendChild(renderBottomSheet("🏆 Achievements", renderAchievementsDrawer(anim, "en"), "sheet-wide", animate));
     } else if (state.activePanel === "log") {
-      root.appendChild(renderBottomSheet("📜 Solved Log (" + solvedLog.length + ")", renderLogDrawer(anim)));
+      root.appendChild(renderBottomSheet("📜 Solved Log (" + solvedLog.length + ")", renderLogDrawer(anim), "", animate));
     } else if (state.activePanel === "menu") {
-      root.appendChild(renderBottomSheet("⚙️ Settings", renderSettingsSheet()));
+      root.appendChild(renderBottomSheet("⚙️ Settings", renderSettingsSheet(), "", animate));
     } else if (state.activePanel === "puzzle" && level) {
       const mMeta = E.MODULES.find(function (m) { return m.id === state.moduleId; });
       const pTitle = (mMeta ? (mMeta.icon + " " + mMeta.title) : "Puzzle") + " Options";
-      root.appendChild(renderBottomSheet(pTitle, renderGenBar(state.moduleId, level)));
+      root.appendChild(renderBottomSheet(pTitle, renderGenBar(state.moduleId, level), "", animate));
     } else if (state.activePanel === "parent" && level) {
-      root.appendChild(renderBottomSheet("👨‍👧 For Parents", renderParentContent(level)));
+      root.appendChild(renderBottomSheet("👨‍👧 For Parents", renderParentContent(level), "", animate));
     }
   }
 
@@ -5600,11 +5641,22 @@
     const anim = state.anim;
     state.anim = null;
 
+    let savedSheetScroll = null;
+    if (state.activePanel && state.activePanel === prevRenderedPanel) {
+      const prevBody = root.querySelector(".bottom-sheet-body");
+      if (prevBody) savedSheetScroll = prevBody.scrollTop;
+    }
+
     root.innerHTML = "";
 
     if (state.view === "hub") {
       renderHub(root, anim);
       appendActiveSheet(root, getActiveLevel(), anim);
+      if (savedSheetScroll !== null) {
+        const nextBody = root.querySelector(".bottom-sheet-body");
+        if (nextBody) nextBody.scrollTop = savedSheetScroll;
+      }
+      prevRenderedPanel = state.activePanel;
       return;
     }
 
@@ -6307,6 +6359,11 @@
     root.appendChild(bCard);
 
     appendActiveSheet(root, level, anim);
+    if (savedSheetScroll !== null) {
+      const nextBody = root.querySelector(".bottom-sheet-body");
+      if (nextBody) nextBody.scrollTop = savedSheetScroll;
+    }
+    prevRenderedPanel = state.activePanel;
   }
 
   // Escape closes open example modal or active bottom sheet; R rotates Tangram piece; keyboard input for Sudoku
@@ -6351,12 +6408,21 @@
   // Boot directly into the clean Game Hub, check audio & optional accounts
   VoiceBox.init();
   PWA.init();
+  let lastAuthKey = "";
   if (LA && LA.init) {
     LA.init({
       getSnapshot: exportProgressSnapshot,
       applySnapshot: applyProgressSnapshot,
       onSignedOut: resetGuestProgress,
-      onStateChange: function () { render(); },
+      onStateChange: function (st) {
+        const key = (st && st.available ? "1" : "0") + "|" + (st && st.user ? st.user.id : "");
+        if (key !== lastAuthKey) {
+          lastAuthKey = key;
+          render();
+        } else {
+          updateSyncStatusInPlace((st && st.syncStatus) || "idle");
+        }
+      },
     });
   }
   render();

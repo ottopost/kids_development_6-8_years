@@ -231,8 +231,17 @@ class TestHomeApp(unittest.TestCase):
         for token in ("VoiceBox", "AUDIO_MANIFEST", "LogicAuth", "startProcedural", "gen-bar", "logic_lab_session_v1", "logic_lab_solved_log_v1", "star-pill", "log-drawer", "window.Rewards", "ach-btn", "renderAchievementsDrawer", "auth-controls", "app-header", "hub-grid", "hub-card", "play-header", "play-back-btn", "play-pill", "bottom-sheet", "sheet-backdrop", "prompt-speak-btn", "renderSpatial", "WorkedExamples", "ex-btn"):
             self.assertIn(token, app_js, f"Missing {token} in app.js")
         style_css = (HOME_APP / "style.css").read_text(encoding="utf-8")
-        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer", ".cal-grid", ".ms-card", ".ach-board", ".reward-toast", "@keyframes toastIn", "@keyframes targetCatch", ".ach-prog", ".same-sym", ".error-step", ".auth-controls", ".auth-modal", ".app-header", ".hub-grid", ".hub-card", ".play-header", ".play-back-btn", ".play-pill", ".bottom-sheet", ".sheet-backdrop", ".prompt-speak-btn", ".ex-modal-backdrop", ".poly-board-svg", "repeat(3, minmax(0, 1fr))"):
+        for token in (".gen-bar", ".star-pill", ".stars-drawer", ".log-drawer", ".cal-grid", ".ms-card", ".ach-board", ".reward-toast", "@keyframes toastIn", "@keyframes targetCatch", ".ach-prog", ".same-sym", ".error-step", ".auth-controls", ".auth-modal", ".app-header", ".hub-grid", ".hub-card", ".play-header", ".play-back-btn", ".play-pill", ".bottom-sheet", ".sheet-backdrop", ".sheet-backdrop.sheet-enter", ".bottom-sheet.sheet-enter", ".prompt-speak-btn", ".ex-modal-backdrop", ".poly-board-svg", "repeat(3, minmax(0, 1fr))"):
             self.assertIn(token, style_css, f"Missing {token} in style.css")
+        self.assertIn("updateSyncStatusInPlace", app_js)
+        self.assertIn("data-sync-dot", app_js)
+        # Ensure .sheet-backdrop and .bottom-sheet do NOT run entrance animations unconditionally
+        m_bd = re.search(r"\.sheet-backdrop\s*\{([^}]*)\}", style_css)
+        m_bs = re.search(r"\.bottom-sheet\s*\{([^}]*)\}", style_css)
+        self.assertIsNotNone(m_bd)
+        self.assertIsNotNone(m_bs)
+        self.assertNotIn("animation:", m_bd.group(1), ".sheet-backdrop must only animate under .sheet-enter")
+        self.assertNotIn("animation:", m_bs.group(1), ".bottom-sheet must only animate under .sheet-enter")
 
     def test_static_audio_manifest_complete(self) -> None:
         raw = (HOME_APP / "audio_manifest.js").read_text(encoding="utf-8")
@@ -1074,14 +1083,14 @@ class TestHomeApp(unittest.TestCase):
         try:
             for path in (
                 "/",
-                "/style.css?v=22",
-                "/levels_data.js?v=22",
-                "/audio_manifest.js?v=22",
-                "/engine.js?v=22",
-                "/generators.js?v=22",
-                "/rewards.js?v=22",
-                "/auth.js?v=22",
-                "/app.js?v=22",
+                "/style.css?v=23",
+                "/levels_data.js?v=23",
+                "/audio_manifest.js?v=23",
+                "/engine.js?v=23",
+                "/generators.js?v=23",
+                "/rewards.js?v=23",
+                "/auth.js?v=23",
+                "/app.js?v=23",
             ):
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)

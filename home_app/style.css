@@ -4443,6 +4443,8 @@ body.dragging {
   display: flex;
   align-items: flex-end;
   justify-content: center;
+}
+.sheet-backdrop.sheet-enter {
   animation: backdropFade 0.18s ease-out;
 }
 .bottom-sheet {
@@ -4459,6 +4461,8 @@ body.dragging {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.bottom-sheet.sheet-enter {
   animation: sheetUp 0.24s cubic-bezier(.22, 1, .36, 1);
 }
 .bottom-sheet.sheet-wide {
