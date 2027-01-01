@@ -1246,10 +1246,13 @@ svg.board-svg {
   font-size: 14px;
   font-weight: 700;
   cursor: pointer;
+  min-width: 44px;
   min-height: 44px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
+  white-space: nowrap;
   transition: transform 0.15s cubic-bezier(.34, 1.56, .64, 1), border-color 0.15s ease, background 0.15s ease;
 }
 .ctrl-btn:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); }
@@ -4181,8 +4184,8 @@ body.dragging {
   min-height: 44px;
 }
 .play-back-btn {
-  height: 40px;
-  padding: 0 11px;
+  height: 42px;
+  padding: 0 12px;
   border-radius: 13px;
   border: 1.5px solid var(--border);
   background: var(--surface);
@@ -4203,7 +4206,7 @@ body.dragging {
 
 .play-pill {
   position: relative;
-  height: 40px;
+  height: 42px;
   padding: 0 12px;
   border-radius: 999px;
   border: 1.5px solid var(--border);
@@ -4257,7 +4260,7 @@ body.dragging {
 }
 
 .star-pill.compact {
-  height: 40px;
+  height: 42px;
   padding: 0 10px;
   border-radius: 13px;
   font-size: 12.5px;
@@ -4266,8 +4269,8 @@ body.dragging {
 .star-pill.compact .sp-bar { width: 42px; height: 4px; }
 
 .play-header .icon-btn.menu-btn {
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   border-radius: 13px;
   font-size: 18px;
 }
@@ -4296,8 +4299,8 @@ body.dragging {
 
 @media (max-width: 460px) {
   .play-back-lbl { display: none; }
-  .play-back-btn { width: 40px; padding: 0; justify-content: center; }
-  .play-back-arrow { font-size: 18px; }
+  .play-back-btn { width: 42px; padding: 0; justify-content: center; }
+  .play-back-arrow { font-size: 19px; }
   .prompt-card.play-prompt { padding: 8px 10px; gap: 8px; border-radius: 16px; }
   .prompt-card.play-prompt .prompt-title { font-size: 14px; gap: 6px; }
   .prompt-card.play-prompt .prompt-text { font-size: 13.5px; line-height: 1.3; }
@@ -4305,7 +4308,8 @@ body.dragging {
   .shell { padding-top: calc(8px + env(safe-area-inset-top, 0px)); gap: 8px; }
   .board-card { padding: 12px 10px; border-radius: 20px; gap: 10px; }
   .action-row { margin-left: 0; width: 100%; justify-content: flex-end; gap: 6px; }
-  .ctrl-btn { padding: 8px 11px; min-height: 42px; font-size: 13.5px; }
+  .action-row .ex-btn { margin-right: auto; }
+  .ctrl-btn { padding: 0 10px; min-width: 42px; min-height: 44px; font-size: 13.5px; }
   .new-puzzle-btn { min-width: 44px; justify-content: center; }
 }
 
@@ -4363,6 +4367,12 @@ body.dragging {
   gap: 10px;
   flex: 0 0 auto;
 }
+.sheet-head .drawer-close-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  font-size: 16px;
+}
 .sheet-title {
   margin: 0;
   font-size: 18px;
@@ -4372,10 +4382,18 @@ body.dragging {
 .bottom-sheet-body {
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding-right: 4px;
   padding-bottom: 4px;
+}
+.bottom-sheet-body .cal-nav-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  font-size: 14px;
 }
 /* Strip outer card chrome when rendered inside a Bottom Sheet */
 .bottom-sheet-body .stars-drawer,
@@ -4427,6 +4445,11 @@ body.dragging {
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
+}
+.sheet-filters-panel .gen-pill.mini {
+  min-height: 40px;
+  padding: 8px 14px;
+  font-size: 13.5px;
 }
 .sheet-puzzle-footer {
   display: flex;

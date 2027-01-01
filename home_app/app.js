@@ -1253,7 +1253,9 @@
 
   function saveCurrentLevelIfUnfinished() {
     if (state.view !== "play" || !state.data) return;
-    if (state.lastSolvedLevelId && state.lastSolvedLevelId === state.levelId) {
+    const isSolved = !!(state.lastSolvedLevelId && state.lastSolvedLevelId === state.levelId);
+    const hasMoves = !!(state.history && state.history.length > 1);
+    if (isSolved || !hasMoves) {
       state.savedLevels[state.moduleId] = null;
       return;
     }
