@@ -921,13 +921,15 @@
   }
 
   const state = {
+    view: "hub", // "hub" | "play"
     moduleId: "matchsticks",
     lastLogicModuleId: "matchsticks",
     levelId: "m01",
     customLevel: null,
+    savedLevels: {},
     replayingFromLog: false,
     lastEarnedStars: 0,
-    activePanel: null, // null | "stars" | "ach" | "parent" | "log" | "map" | "menu" | "account"
+    activePanel: null, // null | "puzzle" | "stars" | "ach" | "parent" | "log" | "map" | "menu"
     filtersOpen: false,
     achFilter: "all",
     calMonth: RW && RW.currentMonthKey ? RW.currentMonthKey() : todayISO().slice(0, 7),
@@ -1239,9 +1241,87 @@
 
   function closeTransientPanels(closeMap) {
     const p = state.activePanel;
-    if (p === "log" || p === "menu" || p === "account" || (closeMap && p === "map")) {
+    if (p === "log" || p === "menu" || p === "account" || p === "puzzle" || p === "parent" || (closeMap && p === "map")) {
       state.activePanel = null;
     }
+  }
+
+  function hasUnfinishedSaved(moduleId) {
+    const saved = state.savedLevels && state.savedLevels[moduleId];
+    return !!(saved && saved.data && saved.lastSolvedLevelId !== saved.levelId);
+  }
+
+  function saveCurrentLevelIfUnfinished() {
+    if (state.view !== "play" || !state.data) return;
+    if (state.lastSolvedLevelId && state.lastSolvedLevelId === state.levelId) {
+      state.savedLevels[state.moduleId] = null;
+      return;
+    }
+    state.savedLevels[state.moduleId] = {
+      customLevel: state.customLevel ? clone(state.customLevel) : null,
+      levelId: state.levelId,
+      data: clone(state.data),
+      history: clone(state.history || []),
+      lastSolvedLevelId: state.lastSolvedLevelId,
+      replayingFromLog: !!state.replayingFromLog,
+      selectedSpatialPiece: state.selectedSpatialPiece,
+    };
+  }
+
+  function enterModule(moduleId) {
+    stopTimers();
+    clearConfetti();
+    VoiceBox.stop();
+    if (state.view === "play" && state.moduleId !== moduleId) {
+      saveCurrentLevelIfUnfinished();
+    }
+    const saved = state.savedLevels && state.savedLevels[moduleId];
+    if (saved && saved.data && saved.lastSolvedLevelId !== saved.levelId) {
+      state.moduleId = moduleId;
+      state.lastLogicModuleId = moduleId;
+      state.customLevel = saved.customLevel ? clone(saved.customLevel) : null;
+      state.levelId = saved.levelId;
+      state.data = clone(saved.data);
+      state.history = Array.isArray(saved.history) && saved.history.length ? clone(saved.history) : [clone(state.data)];
+      state.lastSolvedLevelId = saved.lastSolvedLevelId || null;
+      state.replayingFromLog = !!saved.replayingFromLog;
+      state.lastEarnedStars = 0;
+      state.selectedStick = null;
+      state.selectedCmdIdx = null;
+      state.robotInsertBefore = false;
+      state.selectedSudokuCell = null;
+      state.selectedTransform = null;
+      state.selectedBall = null;
+      state.selectedSpatialPiece = saved.selectedSpatialPiece || null;
+      state.cubeSliceZ = null;
+      state.robotVisual = null;
+      state.activePanel = null;
+      state.view = "play";
+      SoundFX.nav();
+      triggerAnim("level_enter");
+      render();
+      return;
+    }
+    if (PG && PG.isProceduralModule(moduleId)) {
+      startProcedural(moduleId);
+    } else {
+      const list = E.getLevelsForModule(moduleId);
+      if (!list.length) return;
+      SoundFX.nav();
+      const nextUnsolved = list.find(function (l) { return !doneSet.has(l.id); });
+      loadLevel((nextUnsolved || list[0]).id, true);
+    }
+  }
+
+  function goHub() {
+    stopTimers();
+    clearConfetti();
+    VoiceBox.stop();
+    saveCurrentLevelIfUnfinished();
+    state.view = "hub";
+    state.activePanel = null;
+    SoundFX.nav();
+    render();
   }
 
   function togglePanel(name, animKey) {
@@ -1271,6 +1351,8 @@
     state.lastEarnedStars = 0;
     state.moduleId = lvl.module;
     state.lastLogicModuleId = lvl.module;
+    state.savedLevels[lvl.module] = null;
+    state.view = "play";
     if (switchedMod) state.filtersOpen = false;
     state.levelId = lvl.id;
     state.data = E.createInitialData(lvl);
@@ -1290,8 +1372,9 @@
     render();
   }
 
-  function startProcedural(moduleId, overrides) {
+  function startProcedural(moduleId, overrides, opts) {
     if (!PG || !PG.isProceduralModule(moduleId)) return;
+    const o = opts || {};
     stopTimers();
     clearConfetti();
     const switchedMod = state.moduleId !== moduleId;
@@ -1321,6 +1404,8 @@
     if (!lvl) return;
     state.moduleId = moduleId;
     state.lastLogicModuleId = moduleId;
+    state.savedLevels[moduleId] = null;
+    if (!o.stayHub) state.view = "play";
     if (switchedMod) state.filtersOpen = false;
     state.customLevel = lvl;
     state.replayingFromLog = false;
@@ -1339,7 +1424,7 @@
     state.cubeSliceZ = null;
     state.robotVisual = null;
     state.lastSolvedLevelId = null;
-    SoundFX.nav();
+    if (!o.silent) SoundFX.nav();
     triggerAnim("level_enter");
     render();
   }
@@ -1359,6 +1444,8 @@
     const lvl = clone(entry.level);
     const switchedMod = state.moduleId !== lvl.module;
     state.moduleId = lvl.module;
+    state.lastLogicModuleId = lvl.module;
+    state.view = "play";
     if (switchedMod) state.filtersOpen = false;
     state.customLevel = lvl;
     state.replayingFromLog = true;
@@ -4488,18 +4575,37 @@
     spatial: "Spatial",
   };
 
+  const MODULE_META = {
+    matchsticks: { sub: "Move & build", tint: "#f59f00" },
+    symmetry: { sub: "Mirror art", tint: "#22b8cf" },
+    scales: { sub: "Balance clues", tint: "#4c6ef5" },
+    sudoku: { sub: "Picture grid", tint: "#40c057" },
+    robot: { sub: "Code a path", tint: "#f06595" },
+    spatial: { sub: "Shapes & 3D", tint: "#845ef7" },
+  };
+
+  function hasModuleFilterActive(moduleId) {
+    const cfg = state.modGen[moduleId];
+    if (!cfg) return false;
+    return !!(
+      (cfg.opt && cfg.opt !== "auto") ||
+      (moduleId === "sudoku" && cfg.opt2 && cfg.opt2 !== "auto")
+    );
+  }
+
   function renderGenBar(moduleId, level) {
     const cfg = state.modGen[moduleId] || { tier: 1, opt: "auto", opt2: "auto" };
-    const hasActiveFilter = (cfg.opt && cfg.opt !== "auto") || (moduleId === "sudoku" && cfg.opt2 && cfg.opt2 !== "auto");
     const bar = document.createElement("div");
-    bar.className = "gen-bar";
+    bar.className = "gen-bar sheet-gen-bar";
 
-    const mainRow = document.createElement("div");
-    mainRow.className = "gen-main-row";
+    const diffLbl = document.createElement("div");
+    diffLbl.className = "sheet-section-lbl";
+    diffLbl.textContent = "Difficulty";
+    bar.appendChild(diffLbl);
 
     // Difficulty tier pills with live whole-star novelty bonus
     const tierGrp = document.createElement("div");
-    tierGrp.className = "gen-tiers";
+    tierGrp.className = "gen-tiers sheet-tiers";
     [1, 2, 3, 4, 5].forEach(function (t) {
       const b = document.createElement("button");
       b.type = "button";
@@ -4509,8 +4615,7 @@
       const isWarmed = reward === 1 && base > 1;
       b.className = "gen-pill" + (isActive ? " active" : "") + (isWarmed ? " warmed" : " fresh");
       b.innerHTML =
-        "<span class='gp-tier-full'>" + "★".repeat(t) + "</span>" +
-        "<span class='gp-tier-short'>" + t + "★</span>" +
+        "<span class='gp-tier-num'>" + t + "★</span>" +
         "<span class='gp-rew'>+" + reward + "⭐</span>";
       b.title = "Generate " + (TIER_NAMES[t] || ("Tier " + t)) + " (+" + reward + " stars)";
       b.addEventListener("click", function () {
@@ -4518,41 +4623,15 @@
       });
       tierGrp.appendChild(b);
     });
-    mainRow.appendChild(tierGrp);
+    bar.appendChild(tierGrp);
 
-    const actionsGrp = document.createElement("div");
-    actionsGrp.className = "gen-actions";
+    const filterLbl = document.createElement("div");
+    filterLbl.className = "sheet-section-lbl";
+    filterLbl.textContent = "Mode & Filters";
+    bar.appendChild(filterLbl);
 
-    const genBtn = document.createElement("button");
-    genBtn.type = "button";
-    genBtn.className = "gen-btn";
-    genBtn.textContent = "🎲 New Puzzle";
-    genBtn.title = "Generate a fresh verified puzzle at this difficulty";
-    genBtn.addEventListener("click", function () {
-      startProcedural(moduleId);
-    });
-    actionsGrp.appendChild(genBtn);
-
-    const filterBtn = document.createElement("button");
-    filterBtn.type = "button";
-    filterBtn.className = "gen-filter-btn" + (state.filtersOpen ? " open" : "") + (hasActiveFilter ? " has-active" : "");
-    filterBtn.setAttribute("aria-expanded", state.filtersOpen ? "true" : "false");
-    filterBtn.title = hasActiveFilter ? "Filters active — tap to change" : "Mode filters";
-    filterBtn.innerHTML = "🎛️<span class='gen-filter-lbl'> Filters</span>";
-    filterBtn.addEventListener("click", function () {
-      state.filtersOpen = !state.filtersOpen;
-      SoundFX.click();
-      render();
-    });
-    actionsGrp.appendChild(filterBtn);
-
-    mainRow.appendChild(actionsGrp);
-    bar.appendChild(mainRow);
-
-    // Collapsible module-specific quick filter pills
     const filtersPanel = document.createElement("div");
-    filtersPanel.className = "gen-filters-panel";
-    filtersPanel.hidden = !state.filtersOpen;
+    filtersPanel.className = "gen-filters-panel sheet-filters-panel";
     const optsDef = {
       matchsticks: [
         { val: "auto", label: "Mix" },
@@ -4629,7 +4708,7 @@
       });
       filtersPanel.appendChild(g2);
 
-      if (level.procedural && level.blanks) {
+      if (level && level.procedural && level.blanks) {
         const meta = document.createElement("span");
         meta.className = "gen-meta";
         meta.textContent = level.blanks + " blanks · " + (level.logic_label || "Unique");
@@ -4638,6 +4717,32 @@
     }
 
     bar.appendChild(filtersPanel);
+
+    const footer = document.createElement("div");
+    footer.className = "sheet-puzzle-footer";
+
+    const genBtn = document.createElement("button");
+    genBtn.type = "button";
+    genBtn.className = "gen-btn sheet-new-btn";
+    genBtn.textContent = "🎲 New Puzzle";
+    genBtn.addEventListener("click", function () {
+      startProcedural(moduleId);
+    });
+    footer.appendChild(genBtn);
+
+    const parentItem = document.createElement("button");
+    parentItem.type = "button";
+    parentItem.className = "pop-item sheet-parent-link";
+    parentItem.innerHTML = "<span class='pop-item-lbl'>👨‍👧 Parent Co-Play Guide</span><span class='pop-arrow'>›</span>";
+    parentItem.addEventListener("click", function () {
+      state.activePanel = "parent";
+      SoundFX.drawer();
+      triggerAnim("drawer_open", "parent");
+      render();
+    });
+    footer.appendChild(parentItem);
+
+    bar.appendChild(footer);
     return bar;
   }
 
@@ -4761,53 +4866,308 @@
     return card;
   }
 
-  function render() {
-    const root = document.getElementById("app");
-    const level = getActiveLevel();
-    if (!level) {
-      root.innerHTML = "<div style='padding:32px;text-align:center'>Missing level data (levels_data.js).</div>";
-      return;
+  function renderBottomSheet(title, bodyEl, sheetClass) {
+    const backdrop = document.createElement("div");
+    backdrop.className = "sheet-backdrop";
+    backdrop.setAttribute("role", "dialog");
+    backdrop.setAttribute("aria-modal", "true");
+    backdrop.addEventListener("click", function (ev) {
+      if (ev.target === backdrop) {
+        state.activePanel = null;
+        SoundFX.drawer();
+        render();
+      }
+    });
+
+    const sheet = document.createElement("div");
+    sheet.className = "bottom-sheet" + (sheetClass ? " " + sheetClass : "");
+
+    const handle = document.createElement("div");
+    handle.className = "sheet-handle";
+    handle.setAttribute("aria-hidden", "true");
+    sheet.appendChild(handle);
+
+    const head = document.createElement("div");
+    head.className = "sheet-head";
+    const hTitle = document.createElement("h2");
+    hTitle.className = "sheet-title";
+    hTitle.textContent = title;
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "drawer-close-btn";
+    closeBtn.setAttribute("aria-label", "Close");
+    closeBtn.textContent = "✕";
+    closeBtn.addEventListener("click", function () {
+      state.activePanel = null;
+      SoundFX.drawer();
+      render();
+    });
+    head.appendChild(hTitle);
+    head.appendChild(closeBtn);
+    sheet.appendChild(head);
+
+    const body = document.createElement("div");
+    body.className = "bottom-sheet-body";
+    body.appendChild(bodyEl);
+    sheet.appendChild(body);
+
+    backdrop.appendChild(sheet);
+    return backdrop;
+  }
+
+  function renderSettingsSheet() {
+    const isDark = getTheme() === "dark";
+    const wrap = document.createElement("div");
+    wrap.className = "settings-sheet-list";
+
+    if (LA && LA.isAvailable && LA.isAvailable()) {
+      const accSec = document.createElement("div");
+      accSec.className = "auth-controls sheet-account-row";
+      const curUser = LA.getUser();
+      if (curUser) {
+        const syncSt = LA.getSyncStatus ? LA.getSyncStatus() : "idle";
+        const syncLabel = syncSt === "saving"
+          ? "Saving progress…"
+          : (syncSt === "saved" ? "Progress synced" : (syncSt === "error" ? "Sync error (saved locally)" : "Cloud sync active"));
+
+        const info = document.createElement("div");
+        info.className = "sheet-account-info";
+        const accName = document.createElement("div");
+        accName.className = "pop-account-name";
+        accName.textContent = "👤 " + curUser.username;
+        const accSync = document.createElement("div");
+        accSync.className = "pop-account-sync";
+        const sDot = document.createElement("span");
+        sDot.className = "auth-sync-dot " + syncSt;
+        const sTxt = document.createElement("span");
+        sTxt.textContent = syncLabel;
+        accSync.appendChild(sDot);
+        accSync.appendChild(sTxt);
+        info.appendChild(accName);
+        info.appendChild(accSync);
+
+        const outBtn = document.createElement("button");
+        outBtn.type = "button";
+        outBtn.className = "sheet-signout-btn";
+        outBtn.textContent = "Sign out";
+        outBtn.addEventListener("click", function () {
+          state.activePanel = null;
+          SoundFX.click();
+          LA.signOut();
+        });
+        accSec.appendChild(info);
+        accSec.appendChild(outBtn);
+      } else {
+        const info = document.createElement("div");
+        info.className = "sheet-account-info";
+        const lbl = document.createElement("div");
+        lbl.className = "pop-account-name";
+        lbl.textContent = "☁️ Cloud Sync";
+        const sub = document.createElement("div");
+        sub.className = "pop-account-sync";
+        sub.textContent = "Save stars across devices";
+        info.appendChild(lbl);
+        info.appendChild(sub);
+
+        const inBtn = document.createElement("button");
+        inBtn.type = "button";
+        inBtn.className = "auth-btn auth-btn-primary";
+        inBtn.textContent = "Sign in";
+        inBtn.addEventListener("click", function () {
+          state.activePanel = null;
+          SoundFX.click();
+          render();
+          LA.openModal("signin");
+        });
+        accSec.appendChild(info);
+        accSec.appendChild(inBtn);
+      }
+      wrap.appendChild(accSec);
+
+      const dAcc = document.createElement("div");
+      dAcc.className = "pop-divider";
+      wrap.appendChild(dAcc);
     }
 
-    const isProcMod = !!(PG && PG.isProceduralModule(state.moduleId));
-    const modLevels = E.getLevelsForModule(state.moduleId);
-    const modIdx = modLevels.findIndex(function (l) { return l.id === level.id; });
-    const doneInMod = modLevels.filter(function (l) { return doneSet.has(l.id); }).length;
+    const soundItem = document.createElement("button");
+    soundItem.type = "button";
+    soundItem.className = "pop-item";
+    soundItem.setAttribute("role", "menuitemcheckbox");
+    soundItem.setAttribute("aria-checked", SoundFX.enabled ? "true" : "false");
+    soundItem.innerHTML =
+      "<span class='pop-item-lbl'>" + (SoundFX.enabled ? "🔊" : "🔇") + " Sound Effects</span>" +
+      "<span class='pop-toggle" + (SoundFX.enabled ? " on" : "") + "'>" + (SoundFX.enabled ? "On" : "Off") + "</span>";
+    soundItem.addEventListener("click", function () {
+      SoundFX.setEnabled(!SoundFX.enabled);
+      if (SoundFX.enabled) SoundFX.click();
+      state.activePanel = "menu";
+      render();
+    });
+    wrap.appendChild(soundItem);
 
-    const anim = state.anim;
-    state.anim = null;
+    const themeItem = document.createElement("button");
+    themeItem.type = "button";
+    themeItem.className = "pop-item";
+    themeItem.setAttribute("role", "menuitemcheckbox");
+    themeItem.setAttribute("aria-checked", isDark ? "true" : "false");
+    themeItem.innerHTML =
+      "<span class='pop-item-lbl'>" + (isDark ? "🌙 Dark Theme" : "☀️ Light Theme") + "</span>" +
+      "<span class='pop-toggle" + (isDark ? " on" : "") + "'>" + (isDark ? "Dark" : "Light") + "</span>";
+    themeItem.addEventListener("click", function () {
+      applyTheme(isDark ? "light" : "dark");
+      SoundFX.click();
+      state.activePanel = "menu";
+      render();
+    });
+    wrap.appendChild(themeItem);
 
-    const facts = E.analyze(level, state.data);
+    const divider = document.createElement("div");
+    divider.className = "pop-divider";
+    wrap.appendChild(divider);
 
-    if (level.family !== "robot" && !state.replayActive) {
-      maybeCelebrate(level, facts);
+    if (state.view === "play") {
+      const parentItem = document.createElement("button");
+      parentItem.type = "button";
+      parentItem.className = "pop-item";
+      parentItem.innerHTML = "<span class='pop-item-lbl'>👨‍👧 Parent Co-Play Guide</span><span class='pop-arrow'>›</span>";
+      parentItem.addEventListener("click", function () {
+        state.activePanel = "parent";
+        SoundFX.drawer();
+        triggerAnim("drawer_open", "parent");
+        render();
+      });
+      wrap.appendChild(parentItem);
     }
 
-    root.innerHTML = "";
+    const unseenAch = Number(rewards.unseenAchCount) || 0;
+    const achItem = document.createElement("button");
+    achItem.type = "button";
+    achItem.className = "pop-item";
+    achItem.innerHTML =
+      "<span class='pop-item-lbl'>🏆 Achievements Board</span>" +
+      (unseenAch > 0
+        ? "<span class='pop-toggle on'>+" + unseenAch + " new</span>"
+        : "<span class='pop-arrow'>›</span>");
+    achItem.addEventListener("click", function () {
+      state.activePanel = "ach";
+      if (rewards.unseenAchCount > 0) {
+        rewards.unseenAchCount = 0;
+        persistRewards();
+      }
+      SoundFX.drawer();
+      triggerAnim("drawer_open", "ach");
+      render();
+    });
+    wrap.appendChild(achItem);
 
-    // 1. Two-level App Header (Row 1: brand / progress / account / menu; Row 2: 5 topic tabs)
-    const header = document.createElement("header");
-    header.className = "app-header";
+    const logItem = document.createElement("button");
+    logItem.type = "button";
+    logItem.className = "pop-item";
+    logItem.innerHTML = "<span class='pop-item-lbl'>📜 Solved Log</span><span class='pop-count'>" + solvedLog.length + "</span>";
+    logItem.addEventListener("click", function () {
+      state.activePanel = "log";
+      SoundFX.drawer();
+      triggerAnim("drawer_open", "log");
+      render();
+    });
+    wrap.appendChild(logItem);
 
-    const topbar = document.createElement("div");
-    topbar.className = "topbar";
+    const showInstallItem = !PWA.isStandalone();
+    const showOfflineAudio = PWA.canCacheAudio();
+    if (showInstallItem || showOfflineAudio) {
+      const pwaDivider = document.createElement("div");
+      pwaDivider.className = "pop-divider";
+      wrap.appendChild(pwaDivider);
+    }
 
-    const topLeft = document.createElement("div");
-    topLeft.className = "topbar-left";
+    if (showInstallItem) {
+      const installItem = document.createElement("button");
+      installItem.type = "button";
+      installItem.className = "pop-item";
+      installItem.innerHTML =
+        "<span class='pop-item-lbl'>📲 Install App</span>" +
+        (PWA.deferredPrompt
+          ? "<span class='pop-toggle on'>Install</span>"
+          : "<span class='pop-arrow'>›</span>");
+      installItem.addEventListener("click", function () {
+        state.activePanel = null;
+        SoundFX.click();
+        render();
+        PWA.promptInstall();
+      });
+      wrap.appendChild(installItem);
+    }
 
-    const brand = document.createElement("div");
-    brand.className = "brand-mark";
-    brand.innerHTML = "<span class='brand-ico'>🦉</span><span class='brand-name'>Logic Lab</span>";
-    topLeft.appendChild(brand);
+    if (showOfflineAudio) {
+      const audioItem = document.createElement("button");
+      audioItem.type = "button";
+      audioItem.className = "pop-item";
+      const audioReady = PWA.isAudioReady();
+      audioItem.disabled = audioReady || PWA.audioCaching;
+      let audioBadgeHtml = "<span class='pop-toggle'>Save</span>";
+      if (audioReady) {
+        audioBadgeHtml = "<span class='pop-toggle ready'>Ready ✓</span>";
+      } else if (PWA.audioCaching) {
+        audioBadgeHtml = "<span class='pop-count'>" + PWA.audioCached + "/" + PWA.audioTotal + "</span>";
+      } else if (PWA.audioCached > 0) {
+        audioBadgeHtml = "<span class='pop-count'>" + PWA.audioCached + "/" + PWA.audioTotal + "</span>";
+      }
+      audioItem.innerHTML =
+        "<span class='pop-item-lbl'>📥 Offline Voiceover</span>" +
+        audioBadgeHtml;
+      audioItem.addEventListener("click", function () {
+        SoundFX.click();
+        PWA.cacheAllAudio();
+      });
+      wrap.appendChild(audioItem);
+    }
 
-    const progCluster = document.createElement("div");
-    progCluster.className = "progress-cluster";
+    return wrap;
+  }
 
-    // Corner Total Stars + Next Milestone Progress Pill
+  function renderParentContent(level) {
+    const pCard = document.createElement("div");
+    pCard.className = "parent-card";
+    const pH = document.createElement("h3");
+    pH.textContent = level.parent_why;
+    pCard.appendChild(pH);
+    const pUl = document.createElement("ul");
+    (level.parent_questions || []).forEach(function (q) {
+      const li = document.createElement("li");
+      li.textContent = "\"" + q + "\"";
+      pUl.appendChild(li);
+    });
+    pCard.appendChild(pUl);
+    const pTip = document.createElement("div");
+    pTip.className = "parent-tip";
+    pTip.textContent = "💡 " + level.parent_tip;
+    pCard.appendChild(pTip);
+    return pCard;
+  }
+
+  function renderHub(root, anim) {
     const totalStars = Math.max(0, Number(rewards.totalStars) || 0);
     const msInfo = (RW && RW.getNextMilestone)
       ? RW.getNextMilestone(totalStars, rewards.claimedMilestones)
       : { target: 10, bonus: 3, pct: Math.min(100, Math.round((totalStars / 10) * 100)) };
+    const todayBucket = rewards.dailyStars && rewards.dailyStars[todayISO()];
+    const todayStars = todayBucket ? (Number(todayBucket.stars) || 0) : 0;
+
+    // 1. Clean Hub header (brand + stars + trophy + settings; no Sign in clutter)
+    const header = document.createElement("header");
+    header.className = "app-header hub-header";
+
+    const topbar = document.createElement("div");
+    topbar.className = "topbar";
+
+    const brand = document.createElement("div");
+    brand.className = "brand-mark";
+    brand.innerHTML = "<span class='brand-ico'>🦉</span><span class='brand-name'>Logic Lab</span>";
+    topbar.appendChild(brand);
+
+    const utils = document.createElement("div");
+    utils.className = "util-icons";
+
     const starBtn = document.createElement("button");
     starBtn.type = "button";
     starBtn.className = "star-pill" + (state.activePanel === "stars" ? " on" : "") + (anim && anim.type === "star_pop" ? " star-pop" : "");
@@ -4817,9 +5177,8 @@
     starBtn.addEventListener("click", function () {
       togglePanel("stars", "stars");
     });
-    progCluster.appendChild(starBtn);
+    utils.appendChild(starBtn);
 
-    // Achievements Board Trophy Button
     const unseenAch = Number(rewards.unseenAchCount) || 0;
     const achBtn = document.createElement("button");
     achBtn.type = "button";
@@ -4836,287 +5195,199 @@
     achBtn.addEventListener("click", function () {
       togglePanel("ach", "ach");
     });
-    progCluster.appendChild(achBtn);
-
-    topLeft.appendChild(progCluster);
-    topbar.appendChild(topLeft);
-
-    const utils = document.createElement("div");
-    utils.className = "util-icons";
-
-    if (LA && LA.isAvailable && LA.isAvailable()) {
-      const authWrap = document.createElement("div");
-      authWrap.className = "auth-controls";
-      const curUser = LA.getUser();
-      if (curUser) {
-        const syncSt = LA.getSyncStatus ? LA.getSyncStatus() : "idle";
-        const syncLabel = syncSt === "saving"
-          ? "Saving progress…"
-          : (syncSt === "saved" ? "Progress synced" : (syncSt === "error" ? "Sync error (saved locally)" : "Cloud sync active"));
-
-        const accAnchor = document.createElement("div");
-        accAnchor.className = "popover-anchor";
-
-        const userPill = document.createElement("button");
-        userPill.type = "button";
-        userPill.className = "auth-user-pill" + (state.activePanel === "account" ? " on" : "");
-        userPill.setAttribute("aria-haspopup", "menu");
-        userPill.setAttribute("aria-expanded", state.activePanel === "account" ? "true" : "false");
-        userPill.title = curUser.username + " — " + syncLabel;
-
-        const nameSpan = document.createElement("span");
-        nameSpan.className = "auth-user-name";
-        nameSpan.textContent = "👤 " + curUser.username;
-        const dot = document.createElement("span");
-        dot.className = "auth-sync-dot " + syncSt;
-        userPill.appendChild(nameSpan);
-        userPill.appendChild(dot);
-        userPill.addEventListener("click", function () {
-          togglePanel("account");
-        });
-        accAnchor.appendChild(userPill);
-
-        if (state.activePanel === "account") {
-          const accPop = document.createElement("div");
-          accPop.className = "header-popover account-popover drawer-enter";
-          accPop.setAttribute("role", "menu");
-
-          const accHead = document.createElement("div");
-          accHead.className = "pop-account-head";
-          const accName = document.createElement("div");
-          accName.className = "pop-account-name";
-          accName.textContent = "👤 " + curUser.username;
-          const accSync = document.createElement("div");
-          accSync.className = "pop-account-sync";
-          const sDot = document.createElement("span");
-          sDot.className = "auth-sync-dot " + syncSt;
-          const sTxt = document.createElement("span");
-          sTxt.textContent = syncLabel;
-          accSync.appendChild(sDot);
-          accSync.appendChild(sTxt);
-          accHead.appendChild(accName);
-          accHead.appendChild(accSync);
-          accPop.appendChild(accHead);
-
-          const div1 = document.createElement("div");
-          div1.className = "pop-divider";
-          accPop.appendChild(div1);
-
-          const outBtn = document.createElement("button");
-          outBtn.type = "button";
-          outBtn.className = "pop-item pop-danger";
-          outBtn.setAttribute("role", "menuitem");
-          outBtn.textContent = "Sign out";
-          outBtn.addEventListener("click", function () {
-            state.activePanel = null;
-            SoundFX.click();
-            LA.signOut();
-          });
-          accPop.appendChild(outBtn);
-
-          accAnchor.appendChild(accPop);
-        }
-
-        authWrap.appendChild(accAnchor);
-      } else {
-        const inBtn = document.createElement("button");
-        inBtn.type = "button";
-        inBtn.className = "auth-btn auth-btn-primary";
-        inBtn.textContent = "Sign in";
-        inBtn.addEventListener("click", function () {
-          state.activePanel = null;
-          SoundFX.click();
-          render();
-          LA.openModal("signin");
-        });
-        authWrap.appendChild(inBtn);
-      }
-      utils.appendChild(authWrap);
-    }
-
-    // Unified Settings / More menu popover
-    const isDark = getTheme() === "dark";
-    const menuAnchor = document.createElement("div");
-    menuAnchor.className = "popover-anchor";
+    utils.appendChild(achBtn);
 
     const menuBtn = document.createElement("button");
     menuBtn.type = "button";
-    const menuActive = state.activePanel === "menu" || state.activePanel === "parent" || state.activePanel === "log";
-    menuBtn.className = "icon-btn menu-btn" + (menuActive ? " on" : "");
-    menuBtn.setAttribute("aria-label", "Menu & settings");
-    menuBtn.setAttribute("aria-haspopup", "menu");
-    menuBtn.setAttribute("aria-expanded", state.activePanel === "menu" ? "true" : "false");
-    menuBtn.title = "Settings, Parent Guide & Solved Log";
+    menuBtn.className = "icon-btn menu-btn" + (state.activePanel === "menu" ? " on" : "");
+    menuBtn.setAttribute("aria-label", "Settings and menu");
+    menuBtn.title = "Settings, Account & Solved Log";
     menuBtn.textContent = "⚙️";
     menuBtn.addEventListener("click", function () {
       togglePanel("menu");
     });
-    menuAnchor.appendChild(menuBtn);
+    utils.appendChild(menuBtn);
 
-    if (state.activePanel === "menu") {
-      const pop = document.createElement("div");
-      pop.className = "header-popover settings-popover drawer-enter";
-      pop.setAttribute("role", "menu");
-
-      const soundItem = document.createElement("button");
-      soundItem.type = "button";
-      soundItem.className = "pop-item";
-      soundItem.setAttribute("role", "menuitemcheckbox");
-      soundItem.setAttribute("aria-checked", SoundFX.enabled ? "true" : "false");
-      soundItem.innerHTML =
-        "<span class='pop-item-lbl'>" + (SoundFX.enabled ? "🔊" : "🔇") + " Sound Effects</span>" +
-        "<span class='pop-toggle" + (SoundFX.enabled ? " on" : "") + "'>" + (SoundFX.enabled ? "On" : "Off") + "</span>";
-      soundItem.addEventListener("click", function () {
-        SoundFX.setEnabled(!SoundFX.enabled);
-        if (SoundFX.enabled) SoundFX.click();
-        state.activePanel = "menu";
-        render();
-      });
-      pop.appendChild(soundItem);
-
-      const themeItem = document.createElement("button");
-      themeItem.type = "button";
-      themeItem.className = "pop-item";
-      themeItem.setAttribute("role", "menuitemcheckbox");
-      themeItem.setAttribute("aria-checked", isDark ? "true" : "false");
-      themeItem.innerHTML =
-        "<span class='pop-item-lbl'>" + (isDark ? "🌙 Dark Theme" : "☀️ Light Theme") + "</span>" +
-        "<span class='pop-toggle" + (isDark ? " on" : "") + "'>" + (isDark ? "Dark" : "Light") + "</span>";
-      themeItem.addEventListener("click", function () {
-        applyTheme(isDark ? "light" : "dark");
-        SoundFX.click();
-        state.activePanel = "menu";
-        render();
-      });
-      pop.appendChild(themeItem);
-
-      const divider = document.createElement("div");
-      divider.className = "pop-divider";
-      pop.appendChild(divider);
-
-      const parentItem = document.createElement("button");
-      parentItem.type = "button";
-      parentItem.className = "pop-item";
-      parentItem.setAttribute("role", "menuitem");
-      parentItem.innerHTML = "<span class='pop-item-lbl'>👨‍👧 Parent Co-Play Guide</span><span class='pop-arrow'>›</span>";
-      parentItem.addEventListener("click", function () {
-        state.activePanel = "parent";
-        SoundFX.drawer();
-        triggerAnim("drawer_open", "parent");
-        render();
-      });
-      pop.appendChild(parentItem);
-
-      const logItem = document.createElement("button");
-      logItem.type = "button";
-      logItem.className = "pop-item";
-      logItem.setAttribute("role", "menuitem");
-      logItem.innerHTML = "<span class='pop-item-lbl'>📜 Solved Log</span><span class='pop-count'>" + solvedLog.length + "</span>";
-      logItem.addEventListener("click", function () {
-        state.activePanel = "log";
-        SoundFX.drawer();
-        triggerAnim("drawer_open", "log");
-        render();
-      });
-      pop.appendChild(logItem);
-
-      const showInstallItem = !PWA.isStandalone();
-      const showOfflineAudio = PWA.canCacheAudio();
-      if (showInstallItem || showOfflineAudio) {
-        const pwaDivider = document.createElement("div");
-        pwaDivider.className = "pop-divider";
-        pop.appendChild(pwaDivider);
-      }
-
-      if (showInstallItem) {
-        const installItem = document.createElement("button");
-        installItem.type = "button";
-        installItem.className = "pop-item";
-        installItem.setAttribute("role", "menuitem");
-        installItem.innerHTML =
-          "<span class='pop-item-lbl'>📲 Install App</span>" +
-          (PWA.deferredPrompt
-            ? "<span class='pop-toggle on'>Install</span>"
-            : "<span class='pop-arrow'>›</span>");
-        installItem.addEventListener("click", function () {
-          state.activePanel = null;
-          SoundFX.click();
-          render();
-          PWA.promptInstall();
-        });
-        pop.appendChild(installItem);
-      }
-
-      if (showOfflineAudio) {
-        const audioItem = document.createElement("button");
-        audioItem.type = "button";
-        audioItem.className = "pop-item";
-        audioItem.setAttribute("role", "menuitem");
-        const audioReady = PWA.isAudioReady();
-        audioItem.disabled = audioReady || PWA.audioCaching;
-        let audioBadgeHtml = "<span class='pop-toggle'>Save</span>";
-        if (audioReady) {
-          audioBadgeHtml = "<span class='pop-toggle ready'>Ready ✓</span>";
-        } else if (PWA.audioCaching) {
-          audioBadgeHtml = "<span class='pop-count'>" + PWA.audioCached + "/" + PWA.audioTotal + "</span>";
-        } else if (PWA.audioCached > 0) {
-          audioBadgeHtml = "<span class='pop-count'>" + PWA.audioCached + "/" + PWA.audioTotal + "</span>";
-        }
-        audioItem.innerHTML =
-          "<span class='pop-item-lbl'>📥 Offline Voiceover</span>" +
-          audioBadgeHtml;
-        audioItem.addEventListener("click", function () {
-          SoundFX.click();
-          PWA.cacheAllAudio();
-        });
-        pop.appendChild(audioItem);
-      }
-
-      menuAnchor.appendChild(pop);
-    }
-
-    utils.appendChild(menuAnchor);
     topbar.appendChild(utils);
     header.appendChild(topbar);
-
-    // Row 2: 5 topic tabs
-    const modTabs = document.createElement("nav");
-    modTabs.className = "mod-tabs";
-    modTabs.setAttribute("aria-label", "Puzzle topics");
-    E.MODULES.forEach(function (m) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "mod-tab" + (m.id === state.moduleId ? " active" : "");
-      const shortLbl = MODULE_SHORT_LABELS[m.id] || m.title;
-      btn.innerHTML =
-        "<span class='mod-ico'>" + m.icon + "</span>" +
-        "<span class='mod-lbl-full'>" + m.title + "</span>" +
-        "<span class='mod-lbl-short'>" + shortLbl + "</span>";
-      btn.addEventListener("click", function () {
-        if (PG && PG.isProceduralModule(m.id)) {
-          startProcedural(m.id);
-        } else {
-          const list = E.getLevelsForModule(m.id);
-          SoundFX.nav();
-          const nextUnsolved = list.find(function (l) { return !doneSet.has(l.id); });
-          loadLevel((nextUnsolved || list[0]).id, true);
-        }
-      });
-      modTabs.appendChild(btn);
-    });
-    header.appendChild(modTabs);
     root.appendChild(header);
 
-    // 1b. Collapsible mutually exclusive drawers
+    // 2. Concise Hub Welcome Banner
+    const hero = document.createElement("section");
+    hero.className = "hub-hero";
+    const hTitle = document.createElement("h1");
+    hTitle.className = "hub-title";
+    hTitle.textContent = "Pick a puzzle!";
+    const hSub = document.createElement("p");
+    hSub.className = "hub-sub";
+    hSub.textContent = todayStars > 0
+      ? ("Today: +" + todayStars + " ⭐ earned")
+      : "Choose a game to start playing";
+    hero.appendChild(hTitle);
+    hero.appendChild(hSub);
+    root.appendChild(hero);
+
+    // 3. Large 2x3 (mobile) / 3x2 (desktop) Game Cards Grid
+    const grid = document.createElement("nav");
+    grid.className = "hub-grid";
+    grid.setAttribute("aria-label", "Puzzle games");
+    E.MODULES.forEach(function (m) {
+      const cfg = state.modGen[m.id] || { tier: 1, opt: "auto" };
+      const meta = MODULE_META[m.id] || { sub: "Logic puzzle", tint: "#4c6ef5" };
+      const reward = getNextStarReward(m.id, cfg.tier);
+      const isResume = hasUnfinishedSaved(m.id);
+
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "hub-card" + (isResume ? " has-resume" : "");
+      card.dataset.mod = m.id;
+      card.style.setProperty("--mod-tint", meta.tint);
+
+      card.innerHTML =
+        "<span class='hub-card-top'>" +
+          "<span class='hub-card-ico'>" + m.icon + "</span>" +
+          (isResume ? "<span class='hub-resume-tag'>Resume</span>" : "") +
+        "</span>" +
+        "<span class='hub-card-title'>" + m.title + "</span>" +
+        "<span class='hub-card-sub'>" + meta.sub + "</span>" +
+        "<span class='hub-card-meta'>" +
+          "<span class='hub-tier-pill'>" + cfg.tier + "★</span>" +
+          "<span class='hub-rew-pill'>+" + reward + "⭐</span>" +
+        "</span>";
+      card.addEventListener("click", function () {
+        enterModule(m.id);
+      });
+      grid.appendChild(card);
+    });
+    root.appendChild(grid);
+  }
+
+  function appendActiveSheet(root, level, anim) {
+    if (!state.activePanel) return;
     if (state.activePanel === "stars") {
-      root.appendChild(renderStarsDrawer(anim));
+      root.appendChild(renderBottomSheet("⭐ Stars & Calendar", renderStarsDrawer(anim)));
     } else if (state.activePanel === "ach") {
-      root.appendChild(renderAchievementsDrawer(anim, "en"));
+      root.appendChild(renderBottomSheet("🏆 Achievements", renderAchievementsDrawer(anim, "en"), "sheet-wide"));
     } else if (state.activePanel === "log") {
-      root.appendChild(renderLogDrawer(anim));
+      root.appendChild(renderBottomSheet("📜 Solved Log (" + solvedLog.length + ")", renderLogDrawer(anim)));
+    } else if (state.activePanel === "menu") {
+      root.appendChild(renderBottomSheet("⚙️ Settings", renderSettingsSheet()));
+    } else if (state.activePanel === "puzzle" && level) {
+      const mMeta = E.MODULES.find(function (m) { return m.id === state.moduleId; });
+      const pTitle = (mMeta ? (mMeta.icon + " " + mMeta.title) : "Puzzle") + " Options";
+      root.appendChild(renderBottomSheet(pTitle, renderGenBar(state.moduleId, level)));
+    } else if (state.activePanel === "parent" && level) {
+      root.appendChild(renderBottomSheet("👨‍👧 For Parents", renderParentContent(level)));
+    }
+  }
+
+  function render() {
+    const root = document.getElementById("app");
+    const anim = state.anim;
+    state.anim = null;
+
+    root.innerHTML = "";
+
+    if (state.view === "hub") {
+      renderHub(root, anim);
+      appendActiveSheet(root, getActiveLevel(), anim);
+      return;
     }
 
-    // 2. Navigator bar (static non-procedural fallback only; procedural Solved Log lives in ⚙️ menu)
+    const level = getActiveLevel();
+    if (!level) {
+      root.innerHTML = "<div style='padding:32px;text-align:center'>Missing level data (levels_data.js).</div>";
+      return;
+    }
+
+    const isProcMod = !!(PG && PG.isProceduralModule(state.moduleId));
+    const modLevels = E.getLevelsForModule(state.moduleId);
+    const modIdx = modLevels.findIndex(function (l) { return l.id === level.id; });
+    const doneInMod = modLevels.filter(function (l) { return doneSet.has(l.id); }).length;
+
+    const facts = E.analyze(level, state.data);
+
+    if (level.family !== "robot" && !state.replayActive) {
+      maybeCelebrate(level, facts);
+    }
+
+    // 1. Single-row Focus Mode Play Header (~46px)
+    const header = document.createElement("header");
+    header.className = "app-header play-header";
+
+    const playBar = document.createElement("div");
+    playBar.className = "play-bar";
+
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "play-back-btn";
+    backBtn.setAttribute("aria-label", "Back to games");
+    backBtn.title = "Back to games";
+    backBtn.innerHTML = "<span class='play-back-arrow'>←</span><span class='play-back-lbl'>Games</span>";
+    backBtn.addEventListener("click", goHub);
+    playBar.appendChild(backBtn);
+
+    const modInfo = E.MODULES.find(function (m) { return m.id === state.moduleId; }) || { icon: "🧩", title: "Puzzle" };
+    const shortLbl = MODULE_SHORT_LABELS[state.moduleId] || modInfo.title;
+    const activeTier = (state.modGen[state.moduleId] && state.modGen[state.moduleId].tier) || level.difficulty || 1;
+    const hasFilter = isProcMod && hasModuleFilterActive(state.moduleId);
+
+    const pillBtn = document.createElement("button");
+    pillBtn.type = "button";
+    pillBtn.className = "play-pill" + (state.activePanel === "puzzle" ? " on" : "") + (hasFilter ? " has-active" : "");
+    pillBtn.setAttribute("aria-haspopup", "dialog");
+    pillBtn.setAttribute("aria-expanded", state.activePanel === "puzzle" ? "true" : "false");
+    pillBtn.title = "Change difficulty or filters";
+    pillBtn.innerHTML =
+      "<span class='play-pill-ico'>" + modInfo.icon + "</span>" +
+      "<span class='play-pill-name'>" + shortLbl + "</span>" +
+      "<span class='play-pill-sep'>·</span>" +
+      "<span class='play-pill-tier'>" + activeTier + "★</span>" +
+      "<span class='play-pill-caret'>▾</span>";
+    pillBtn.addEventListener("click", function () {
+      if (isProcMod) {
+        togglePanel("puzzle", "puzzle");
+      } else {
+        togglePanel("map", "map");
+      }
+    });
+    playBar.appendChild(pillBtn);
+
+    const utils = document.createElement("div");
+    utils.className = "util-icons";
+
+    const totalStars = Math.max(0, Number(rewards.totalStars) || 0);
+    const msInfo = (RW && RW.getNextMilestone)
+      ? RW.getNextMilestone(totalStars, rewards.claimedMilestones)
+      : { target: 10, bonus: 3, pct: Math.min(100, Math.round((totalStars / 10) * 100)) };
+    const starBtn = document.createElement("button");
+    starBtn.type = "button";
+    starBtn.className = "star-pill compact" + (state.activePanel === "stars" ? " on" : "") + (anim && anim.type === "star_pop" ? " star-pop" : "");
+    starBtn.title = "Total stars & calendar";
+    starBtn.innerHTML = "<span class='sp-txt'>⭐ " + totalStars + "</span>" +
+      "<span class='sp-bar'><span class='sp-fill' style='width:" + msInfo.pct + "%'></span></span>";
+    starBtn.addEventListener("click", function () {
+      togglePanel("stars", "stars");
+    });
+    utils.appendChild(starBtn);
+
+    const menuBtn = document.createElement("button");
+    menuBtn.type = "button";
+    const menuActive = state.activePanel === "menu" || state.activePanel === "parent" || state.activePanel === "log" || state.activePanel === "ach";
+    menuBtn.className = "icon-btn menu-btn" + (menuActive ? " on" : "");
+    menuBtn.setAttribute("aria-label", "Settings and menu");
+    menuBtn.title = "Settings, Achievements, Parent Guide & Log";
+    menuBtn.textContent = "⚙️";
+    menuBtn.addEventListener("click", function () {
+      togglePanel("menu");
+    });
+    utils.appendChild(menuBtn);
+
+    playBar.appendChild(utils);
+    header.appendChild(playBar);
+    root.appendChild(header);
+
+    // 2. Navigator bar (static non-procedural fallback only)
     if (!isProcMod) {
       const navRow = document.createElement("div");
       navRow.className = "nav-row";
@@ -5167,7 +5438,6 @@
       navRow.appendChild(navBadges);
       root.appendChild(navRow);
 
-      // 2b. Collapsible 5-tier Level Map
       const mapCard = document.createElement("div");
       mapCard.className = "level-map" + (anim && anim.type === "drawer_open" && anim.key === "map" ? " drawer-enter" : "");
       mapCard.hidden = state.activePanel !== "map";
@@ -5201,47 +5471,16 @@
       root.appendChild(mapCard);
     }
 
-    // 3. Collapsible Parent Co-Play card
-    const pCard = document.createElement("div");
-    pCard.className = "parent-card" + (anim && anim.type === "drawer_open" && anim.key === "parent" ? " drawer-enter" : "");
-    pCard.hidden = state.activePanel !== "parent";
-    const pHead = document.createElement("div");
-    pHead.className = "parent-head";
-    const pH = document.createElement("h3");
-    pH.textContent = "👨‍👧 For Parents: " + level.parent_why;
-    const pClose = document.createElement("button");
-    pClose.type = "button";
-    pClose.className = "drawer-close-btn";
-    pClose.setAttribute("aria-label", "Close parent guide");
-    pClose.textContent = "✕";
-    pClose.addEventListener("click", function () {
-      state.activePanel = null;
-      SoundFX.drawer();
-      render();
-    });
-    pHead.appendChild(pH);
-    pHead.appendChild(pClose);
-    pCard.appendChild(pHead);
-    const pUl = document.createElement("ul");
-    (level.parent_questions || []).forEach(function (q) {
-      const li = document.createElement("li");
-      li.textContent = "\"" + q + "\"";
-      pUl.appendChild(li);
-    });
-    pCard.appendChild(pUl);
-    const pTip = document.createElement("div");
-    pTip.className = "parent-tip";
-    pTip.textContent = "💡 " + level.parent_tip;
-    pCard.appendChild(pTip);
-    root.appendChild(pCard);
-
-    // 4. Prompt bubble (with contextual Read Aloud button)
+    // 3. Compact Prompt bubble (tap Owl/Bot OR Speak button to read aloud)
     const isClumsy = level.bot_role === "clumsy";
     const isLevelEnter = !!(anim && anim.type === "level_enter");
     const prompt = document.createElement("div");
-    prompt.className = "prompt-card" + (isClumsy ? " clumsy" : "") + (isLevelEnter ? " level-enter" : "");
-    const av = document.createElement("div");
-    av.className = "prompt-avatar" + (isLevelEnter ? (isClumsy ? " avatar-wiggle" : " avatar-bounce") : "");
+    prompt.className = "prompt-card play-prompt" + (isClumsy ? " clumsy" : "") + (isLevelEnter ? " level-enter" : "");
+    const av = document.createElement("button");
+    av.type = "button";
+    av.className = "prompt-avatar prompt-avatar-btn" + (isLevelEnter ? (isClumsy ? " avatar-wiggle" : " avatar-bounce") : "");
+    av.setAttribute("aria-label", "Read aloud");
+    av.title = "Tap to hear the puzzle";
     av.textContent = isClumsy ? "🤪" : "🦉";
     const pBody = document.createElement("div");
     pBody.className = "prompt-body";
@@ -5285,21 +5524,19 @@
     speakBtn.setAttribute("aria-label", "Read aloud");
     speakBtn.title = "Read aloud" + (hdReady ? " (HD Neural)" : "");
     speakBtn.textContent = "🗣️";
-    speakBtn.addEventListener("click", function () {
+    const triggerSpeak = function () {
       const voiceRole = level.bot_role === "clumsy" ? "clumsy" : "owl";
       speakText(level.prompt_text, "en", voiceRole, speakBtn);
-    });
+    };
+    av.addEventListener("click", triggerSpeak);
+    speakBtn.addEventListener("click", triggerSpeak);
 
     prompt.appendChild(av);
     prompt.appendChild(pBody);
     prompt.appendChild(speakBtn);
     root.appendChild(prompt);
 
-    if (isProcMod) {
-      root.appendChild(renderGenBar(state.moduleId, level));
-    }
-
-    // 5. Main interactive SVG board
+    // 4. Main interactive SVG board
     const showSolved = level.family === "robot"
       ? (facts.solved && !state.robotRunning && state.lastSolvedLevelId === level.id)
       : (facts.solved && !state.replayActive);
@@ -5708,9 +5945,11 @@
     }
 
     const resBtn = document.createElement("button");
+    resBtn.type = "button";
     resBtn.className = "ctrl-btn";
     resBtn.textContent = "↺";
     resBtn.title = "Reset level";
+    resBtn.setAttribute("aria-label", "Reset level");
     resBtn.disabled = state.replayActive;
     resBtn.addEventListener("click", function () {
       SoundFX.reset();
@@ -5733,20 +5972,28 @@
     });
     actions.appendChild(resBtn);
 
+    if (isProcMod) {
+      const skipBtn = document.createElement("button");
+      skipBtn.type = "button";
+      skipBtn.className = "ctrl-btn new-puzzle-btn";
+      skipBtn.textContent = "🎲";
+      skipBtn.title = "New puzzle";
+      skipBtn.setAttribute("aria-label", "New puzzle");
+      skipBtn.disabled = state.replayActive || state.robotRunning;
+      skipBtn.addEventListener("click", function () {
+        startProcedural(state.moduleId);
+      });
+      actions.appendChild(skipBtn);
+    }
+
     botBar.appendChild(actions);
     bCard.appendChild(botBar);
     root.appendChild(bCard);
+
+    appendActiveSheet(root, level, anim);
   }
 
-  // Close popovers when clicking outside
-  document.addEventListener("pointerdown", function (ev) {
-    if (state.activePanel !== "menu" && state.activePanel !== "account") return;
-    if (ev.target && ev.target.closest && ev.target.closest(".popover-anchor")) return;
-    state.activePanel = null;
-    render();
-  });
-
-  // Escape closes open example modal or header panels; R rotates Tangram piece; keyboard input for Sudoku
+  // Escape closes open example modal or active bottom sheet; R rotates Tangram piece; keyboard input for Sudoku
   window.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape" && window.WorkedExamples && window.WorkedExamples.isOpen()) {
       window.WorkedExamples.close();
@@ -5757,6 +6004,7 @@
       render();
       return;
     }
+    if (state.view !== "play") return;
     const level = getActiveLevel();
     if (level && level.family === "spatial" && level.mode === "polyomino" && (ev.key === "r" || ev.key === "R")) {
       rotateSelectedSpatialPiece();
@@ -5784,7 +6032,7 @@
     }
   });
 
-  // Boot directly into an endless procedural Matchsticks puzzle, check audio & optional accounts
+  // Boot directly into the clean Game Hub, check audio & optional accounts
   VoiceBox.init();
   PWA.init();
   if (LA && LA.init) {
@@ -5795,11 +6043,5 @@
       onStateChange: function () { render(); },
     });
   }
-  if (PG && PG.isProceduralModule("matchsticks")) {
-    startProcedural("matchsticks");
-  } else {
-    const initialList = E.getLevelsForModule("matchsticks");
-    const firstUnsolved = initialList.find(function (l) { return !doneSet.has(l.id); });
-    loadLevel((firstUnsolved || initialList[0]).id);
-  }
+  render();
 })();
