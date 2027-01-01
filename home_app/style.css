@@ -706,6 +706,9 @@ svg.board-svg {
   display: block;
   overflow: visible;
 }
+svg.robot-board-svg {
+  max-width: min(350px, 100%);
+}
 .hit { cursor: pointer; }
 
 @keyframes pulseSoft {
@@ -781,6 +784,13 @@ svg.board-svg {
 .big-pill-btn:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); transform: translateY(-1px); }
 .big-pill-btn:active:not(:disabled) { transform: scale(0.94); }
 .big-pill-btn:disabled { opacity: 0.4; cursor: default; }
+.big-pill-btn.weigh-btn:disabled,
+.big-pill-btn.pick-heavy-btn:disabled {
+  background: var(--surface-soft);
+  border-color: var(--border);
+  color: var(--text-muted);
+  opacity: 0.82;
+}
 
 #scale-beam {
   transition: transform 0.48s cubic-bezier(.22, 1, .36, 1);

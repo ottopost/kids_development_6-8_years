@@ -3881,7 +3881,7 @@
 
     const svg = el("svg", {
       class: "board-svg",
-      viewBox: "0 0 400 170",
+      viewBox: "0 0 400 184",
       role: "img",
       "aria-label": level.title,
     });
@@ -4080,7 +4080,7 @@
     drawBallsOnPan(data.left_balls || [], 74, "left");
     drawBallsOnPan(data.right_balls || [], 326, "right");
 
-    const cap = el("text", { x: 200, y: 166, "text-anchor": "middle", "font-size": 13, "font-weight": 800, fill: facts.solved ? "var(--ok)" : "var(--text-muted)" }, svg);
+    const cap = el("text", { x: 200, y: 176, "text-anchor": "middle", "font-size": 13, "font-weight": 800, fill: facts.solved ? "var(--ok)" : "var(--text-muted)" }, svg);
     if (facts.solved) cap.textContent = "BALL #" + (data.guess + 1) + " IS HEAVY!";
     else if (data.last_tilt === "left") cap.textContent = "LEFT PAN IS HEAVIER!";
     else if (data.last_tilt === "right") cap.textContent = "RIGHT PAN IS HEAVIER!";
@@ -4350,7 +4350,7 @@
     const cell = cols >= 6 ? 58 : cols >= 5 ? 68 : 80;
     const pad = 20;
     const svg = el("svg", {
-      class: "board-svg",
+      class: "board-svg robot-board-svg",
       viewBox: "0 0 " + (cols * cell + pad * 2) + " " + (rows * cell + pad * 2),
       role: "img",
       "aria-label": level.title,
